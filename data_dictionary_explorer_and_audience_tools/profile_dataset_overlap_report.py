@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-data_dictionary/profile_dataset_overlap_report.py  --  AEP Addressable Audience cut-list
+data_dictionary_explorer_and_audience_tools/profile_dataset_overlap_report.py  --  AEP Addressable Audience cut-list
 ========================================================
 Pull the Profile store's overlap/distribution reports and rank what to cut to
 get back under the Addressable Audience licence.
@@ -68,11 +68,11 @@ with a plaintext creds/*.json fallback; manage them with platform_access_and_aud
 HTTPS_PROXY and REQUESTS_CA_BUNDLE are honoured for Zscaler-style interception.
 
 Usage:
-    python data_dictionary/profile_dataset_overlap_report.py dataset aep-prod --sandbox=prod
-    python data_dictionary/profile_dataset_overlap_report.py dataset aep-prod --sandbox=prod --date=2026-09-01
-    python data_dictionary/profile_dataset_overlap_report.py dataset aep-prod --licensed=62500000
-    python data_dictionary/profile_dataset_overlap_report.py probe aep-prod --sandbox=prod            # which endpoints answer
-    python data_dictionary/profile_dataset_overlap_report.py identity aep-prod --sandbox=prod
+    python data_dictionary_explorer_and_audience_tools/profile_dataset_overlap_report.py dataset aep-prod --sandbox=prod
+    python data_dictionary_explorer_and_audience_tools/profile_dataset_overlap_report.py dataset aep-prod --sandbox=prod --date=2026-09-01
+    python data_dictionary_explorer_and_audience_tools/profile_dataset_overlap_report.py dataset aep-prod --licensed=62500000
+    python data_dictionary_explorer_and_audience_tools/profile_dataset_overlap_report.py probe aep-prod --sandbox=prod            # which endpoints answer
+    python data_dictionary_explorer_and_audience_tools/profile_dataset_overlap_report.py identity aep-prod --sandbox=prod
 """
 import argparse
 import json

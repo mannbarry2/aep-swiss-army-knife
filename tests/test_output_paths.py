@@ -48,7 +48,7 @@ check("all_folders: every client, then the flat one",
 
 # The Explorer builder: a workbook in a client folder -> page in data_dictionary_explorer,
 # the older page for the same sandbox -> archive.
-from data_dictionary import data_dictionary_explorer_html_builder as ex  # noqa: E402
+from data_dictionary_explorer_and_audience_tools import data_dictionary_explorer_html_builder as ex  # noqa: E402
 client = tmp / "synced"
 for kind in ("data_dictionary", "pql", "data_dictionary_explorer"):
     (client / kind).mkdir(parents=True)

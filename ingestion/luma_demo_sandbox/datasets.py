@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ADOBE_DIR = REPO_ROOT / "demo" / "luma" / "_raw" / "platform-utils-main"
 DATA_DIR = ADOBE_DIR / "luma-data"
 # Run-to-run state stays in the repo's output/ (house rule 21), never synced.
-STATE_DIR = REPO_ROOT / "output"
+STATE_DIR = REPO_ROOT / "output" / "_Tool caches - safe to ignore, not reports"
 CONFIG_FILE = REPO_ROOT / "config.json"
 CONFIG_KEY = "luma_demo_sandbox"
 

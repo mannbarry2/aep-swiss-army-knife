@@ -1,5 +1,5 @@
 """Offline tests: the Data Dictionary workbook and its Explorer share ONE colour
-scheme (data_dictionary/dictionary_colours.py), and categorical columns are
+scheme (data_dictionary_explorer_and_audience_tools/dictionary_colours.py), and categorical columns are
 pills in both."""
 import sys
 from pathlib import Path
@@ -8,8 +8,8 @@ from openpyxl import Workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # the repo root
 import data_dictionary_v3 as dd  # noqa: E402
-from data_dictionary import dictionary_colours as colours  # noqa: E402
-from data_dictionary import data_dictionary_explorer_html_builder as ex  # noqa: E402
+from data_dictionary_explorer_and_audience_tools import dictionary_colours as colours  # noqa: E402
+from data_dictionary_explorer_and_audience_tools import data_dictionary_explorer_html_builder as ex  # noqa: E402
 
 results = []
 

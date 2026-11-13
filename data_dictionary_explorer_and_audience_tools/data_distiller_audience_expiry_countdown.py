@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-data_dictionary/data_distiller_audience_expiry_countdown.py
+data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py
 ========================
 Read-only expiry report for Data Distiller audiences. Lists every external
 audience that originates from Data Distiller and reports how long each has left
@@ -56,14 +56,14 @@ NO, so nothing hits the tenant unless you explicitly say yes. Pass --yes/-y to
 skip that prompt for unattended runs.
 
 Usage:
-    python data_dictionary/data_distiller_audience_expiry_countdown.py                  # interactive menus
-    python data_dictionary/data_distiller_audience_expiry_countdown.py acme-insurance    # cred set by service name
-    python data_dictionary/data_distiller_audience_expiry_countdown.py acme --sandbox prod
-    python data_dictionary/data_distiller_audience_expiry_countdown.py --all             # every stored credential set
-    python data_dictionary/data_distiller_audience_expiry_countdown.py acme --keep-alive-only  # only keep-alive tag
-    python data_dictionary/data_distiller_audience_expiry_countdown.py acme --yes        # skip the confirm prompt
+    python data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py                  # interactive menus
+    python data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py acme-insurance    # cred set by service name
+    python data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py acme --sandbox prod
+    python data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py --all             # every stored credential set
+    python data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py acme --keep-alive-only  # only keep-alive tag
+    python data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py acme --yes        # skip the confirm prompt
 
-    python data_dictionary/data_distiller_audience_expiry_countdown.py aep-prod --sandbox roi-prod --yes --client=Tesco
+    python data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py aep-prod --sandbox roi-prod --yes --client=<client>
 
 Output (to AEP_OUTPUT_DIR, else the repo's gitignored output/ folder):
     Data Distiller audience expiry - <client>.xlsx   (replaced on each run)

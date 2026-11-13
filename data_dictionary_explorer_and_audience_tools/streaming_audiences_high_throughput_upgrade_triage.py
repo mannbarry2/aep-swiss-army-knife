@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py  --  "Audience Cataloger and Inspector"
+data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py  --  "Audience Cataloger and Inspector"
 ===================================================================
 Pull every STREAMING audience from an AEP sandbox (default: prod) into ONE
 inspectable spreadsheet, so the High Throughput Streaming (HTS) upgrade can be
@@ -41,12 +41,12 @@ is unavailable. Manage them with platform_access_and_audit/credential_keyring_ma
 the keys you stored -- run `platform_access_and_audit/credential_keyring_manager_and_access_probe.py list` to see them.
 
 Usage:
-    python data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py                 # cred menu, prod, api
-    python data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py aep-prod        # pick creds by service name
-    python data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py aep-prod --sandbox=prod
-    python data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py aep-prod --estimate # fill missing counts
-    python data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py --no-flows      # skip destination sweep
-    python data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py --source=files \
+    python data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py                 # cred menu, prod, api
+    python data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py aep-prod        # pick creds by service name
+    python data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py aep-prod --sandbox=prod
+    python data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py aep-prod --estimate # fill missing counts
+    python data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py --no-flows      # skip destination sweep
+    python data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py --source=files \
         --report=path/to/audience_report.xlsx --list-json=path/to/audiences.json
 """
 
@@ -492,7 +492,7 @@ def build_destination_map(headers) -> "tuple[dict, bool]":
     Audience', 'Google Ads', ...) plus the flow's own name."""
     # One way of finding destinations: the Data Dictionary's lineage library,
     # which this function's original logic moved into (2026-10-26).
-    from data_dictionary import lineage_sources_journeys_and_destinations as lineage
+    from data_dictionary_explorer_and_audience_tools import lineage_sources_journeys_and_destinations as lineage
     try:
         flows = lineage.read_destinations(lambda url: json.loads(http(url, headers=headers) or b"{}"))
     except Exception as e:

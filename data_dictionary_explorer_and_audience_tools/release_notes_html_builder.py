@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-data_dictionary/release_notes_html_builder.py  (AEP Swiss Army Knife)
+data_dictionary_explorer_and_audience_tools/release_notes_html_builder.py  (AEP Swiss Army Knife)
 =============================================
 Builds RELEASE_NOTES.html, the colour edition of the Data Dictionary release
 notes, from RELEASE_NOTES.md. The Markdown stays the source (the workbook links
@@ -19,8 +19,8 @@ to repo files point at GitHub, so they work from a local copy of the page.
 Stdlib only.
 
 Usage:
-    python data_dictionary/release_notes_html_builder.py              # RELEASE_NOTES.md -> RELEASE_NOTES.html
-    python data_dictionary/release_notes_html_builder.py --fragment out.html
+    python data_dictionary_explorer_and_audience_tools/release_notes_html_builder.py              # RELEASE_NOTES.md -> RELEASE_NOTES.html
+    python data_dictionary_explorer_and_audience_tools/release_notes_html_builder.py --fragment out.html
                                               # body-only page, for hosts that
                                               # supply their own <html>/<head>
 """
@@ -313,7 +313,7 @@ def build(md: str, fragment: bool = False) -> str:
         f"<ol>{toc_html}</ol></nav>"
         f'<main class="doc"><p class="crumbs"><span>AEP Swiss Army Knife</span>'
         f"<span>Data Dictionary</span><span>Release notes</span></p>\n{body}\n"
-        f'<p class="foot">Built from RELEASE_NOTES.md by data_dictionary/release_notes_html_builder.py. '
+        f'<p class="foot">Built from RELEASE_NOTES.md by data_dictionary_explorer_and_audience_tools/release_notes_html_builder.py. '
         f"{AUTHOR_HTML}.</p></main></div>"
     )
     head = (f"<title>{PAGE_TITLE}</title>\n"

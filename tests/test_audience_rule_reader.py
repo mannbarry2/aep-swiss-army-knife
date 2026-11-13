@@ -1,11 +1,11 @@
-"""Offline tests for data_dictionary/audience_rule_reader.py: which fields and
+"""Offline tests for data_dictionary_explorer_and_audience_tools/audience_rule_reader.py: which fields and
 audiences an audience rule reads (the Audiences tab's 'Fields it reads' and
 'Builds on (audience ids)')."""
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # the repo root
-from data_dictionary import audience_rule_reader as rr  # noqa: E402
+from data_dictionary_explorer_and_audience_tools import audience_rule_reader as rr  # noqa: E402
 
 results = []
 

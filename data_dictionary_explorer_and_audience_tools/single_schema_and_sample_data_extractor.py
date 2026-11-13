@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-data_dictionary/single_schema_and_sample_data_extractor.py  (AEP Swiss Army Knife)
+data_dictionary_explorer_and_audience_tools/single_schema_and_sample_data_extractor.py  (AEP Swiss Army Knife)
 ==================================================
 Single Schema and Data Extractor -- a stripped-back fork of data_dictionary_v3.
 
@@ -31,11 +31,11 @@ openpyxl is needed for the XLSX; pyarrow + tzdata for the example values (both
 optional -- without pyarrow you still get the field list, just no examples).
 
 Usage:
-    python data_dictionary/single_schema_and_sample_data_extractor.py                     # interactive menus
-    python data_dictionary/single_schema_and_sample_data_extractor.py "acme-beta"        # pick creds by service name
-    python data_dictionary/single_schema_and_sample_data_extractor.py "acme-k" --sandbox=prod
-    python data_dictionary/single_schema_and_sample_data_extractor.py "acme-k" --sandbox=prod --rows=100
-    python data_dictionary/single_schema_and_sample_data_extractor.py "acme-k" --sandbox=prod --dataset=<dataset name or id>
+    python data_dictionary_explorer_and_audience_tools/single_schema_and_sample_data_extractor.py                     # interactive menus
+    python data_dictionary_explorer_and_audience_tools/single_schema_and_sample_data_extractor.py "acme-beta"        # pick creds by service name
+    python data_dictionary_explorer_and_audience_tools/single_schema_and_sample_data_extractor.py "acme-k" --sandbox=prod
+    python data_dictionary_explorer_and_audience_tools/single_schema_and_sample_data_extractor.py "acme-k" --sandbox=prod --rows=100
+    python data_dictionary_explorer_and_audience_tools/single_schema_and_sample_data_extractor.py "acme-k" --sandbox=prod --dataset=<dataset name or id>
         (no prompts; several datasets separated by ';')
 
 Credentials come from the OS keyring (Windows Credential Manager) via

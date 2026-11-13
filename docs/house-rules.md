@@ -12,7 +12,7 @@ blocked.
 
 ## 1. Finding and naming things
 
-1. **Tools live in theme folders.** `data_dictionary/`,
+1. **Tools live in theme folders.** `data_dictionary_explorer_and_audience_tools/`,
    `platform_access_and_audit/`, `query_service/`,
    `performance_and_guardrails/`, `ingestion/`. The root holds only the README,
    the release notes, requirements, `check_my_setup.py` and config templates.

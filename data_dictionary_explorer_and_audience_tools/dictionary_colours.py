@@ -1,5 +1,5 @@
 """
-data_dictionary/dictionary_colours.py  (AEP Swiss Army Knife)
+data_dictionary_explorer_and_audience_tools/dictionary_colours.py  (AEP Swiss Army Knife)
 =======================================
 The ONE colour scheme of the Data Dictionary workbook and of the Explorer
 drawn from it, so a colour means the same thing in both. Hex without '#',

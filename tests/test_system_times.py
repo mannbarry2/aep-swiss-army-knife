@@ -1,10 +1,10 @@
-"""Offline tests for data_dictionary/system_times.py: Quartz crons in words, the
+"""Offline tests for data_dictionary_explorer_and_audience_tools/system_times.py: Quartz crons in words, the
 rows for a sandbox, and a failed read never reading as 'nothing scheduled'."""
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from data_dictionary import system_times as st  # noqa: E402
+from data_dictionary_explorer_and_audience_tools import system_times as st  # noqa: E402
 
 results = []
 

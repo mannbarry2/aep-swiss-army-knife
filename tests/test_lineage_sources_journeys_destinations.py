@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # the repo root
 import data_dictionary_v3 as dd  # noqa: E402
-from data_dictionary import lineage_sources_journeys_and_destinations as L  # noqa: E402
+from data_dictionary_explorer_and_audience_tools import lineage_sources_journeys_and_destinations as L  # noqa: E402
 
 results = []
 
@@ -112,6 +112,7 @@ check("where: nothing", L.where_it_goes({}) == "Nothing found using it")
 # ---- the Data Dictionary step -------------------------------------------------------
 def row(aid, name, built_on=""):
     r = [""] * dd.AUD_USED_BY + [built_on]
+    r += [""] * (dd.AUDIENCE_COLUMNS.index("Where it goes") - len(r))   # created/modified/count (v3.4.28)
     r[1], r[3] = name, aid
     return r
 

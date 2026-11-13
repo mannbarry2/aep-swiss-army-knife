@@ -1,6 +1,6 @@
 # Data Dictionary release notes
 
-**Last update:** October 26, 2026 · **Latest version:** v3.4.23 · **Script:** [`data_dictionary_v3.py`](data_dictionary_v3.py)
+**Last update:** November 13, 2026 · **Latest version:** v3.4.28 · **Script:** [`data_dictionary_v3.py`](data_dictionary_v3.py)
 
 > [!TIP]
 > Every workbook the Data Dictionary writes carries its version, the commit
@@ -8,13 +8,14 @@
 > later can be traced to exactly what the code did at the time. The notes
 > come in two editions: this Markdown file, and a colour HTML edition,
 > `RELEASE_NOTES.html`, built from it by
-> [`data_dictionary/release_notes_html_builder.py`](data_dictionary/release_notes_html_builder.py). How to run the tool: the
+> [`data_dictionary_explorer_and_audience_tools/release_notes_html_builder.py`](data_dictionary_explorer_and_audience_tools/release_notes_html_builder.py). How to run the tool: the
 > [README](README.md).
 
 **Labels:** ![New](https://img.shields.io/badge/New-2D7D46?style=flat-square) a new capability · ![Updated](https://img.shields.io/badge/Updated-1F5FA8?style=flat-square) a change to something that already existed · ![Fixed](https://img.shields.io/badge/Fixed-B35A00?style=flat-square) a bug fix · ![Beta](https://img.shields.io/badge/Beta-6E3FA3?style=flat-square) works, but still being tuned
 
 | Release date | Version | Highlights |
 | --- | --- | --- |
+| [November 13, 2026](#november-13-2026) | v3.4.28 | Every audience's size, created and last-modified dates; one folder per sandbox, every file named for its client and sandbox |
 | [October 26, 2026](#october-26-2026) | v3.4.23 | Lineage in the workbook: where data comes from (Sources) and where every audience goes (Journeys, Destinations, "Where it goes"); one colour scheme with the Explorer, categorical columns as pills |
 | [October 25, 2026](#october-25-2026) | v3.4.20 – v3.4.22 | Field history reads a month's biggest batch first, as it was meant to; SQL to check any field by hand; a workbook tidied for readers outside AEP |
 | [October 24, 2026](#october-24-2026) | v3.4.15 – v3.4.19 | Field history's timeouts fixed; every unreadable month explained; "In Profile now" — what an audience can see; no false "empty" coverage |
@@ -30,6 +31,45 @@
 | [August 14, 2026](#august-14-2026) | v3.4.0 – v3.4.1 | Complete Profile coverage; credential name gone from the workbook |
 | [August 13, 2026](#august-13-2026) | v3.3.0 | Audiences tab; provenance line; How to Use tab |
 | [Earlier releases](#earlier-releases) | v3.0.0 – v3.2.0 | The baseline; Profile coverage; SQL table names |
+
+---
+
+## November 13, 2026
+
+**Release date: November 13, 2026** · v3.4.28
+
+New features and updates to existing features in the Data Dictionary:
+
+- **Audience size and dates:** the Audiences tab, and the Explorer, show how many profiles each audience held at Adobe's last count, when that count was taken, and when the audience was created and last changed.
+- **Folders and names a newcomer can read:** one folder per sandbox, and every file says whose sandbox it is, so nothing depends on the folder it sits in.
+
+### Audience size and dates
+
+Four new columns on the Audiences tab, beside who made and last changed each
+audience: **Created**, **Last modified**, **Profiles (latest count)** and
+**Count taken**. They come from the audience listing the dictionary already
+reads, so there are no extra calls. The count is Adobe's snapshot from its last
+evaluation, not a live number: an audience whose count is months old says so in
+*Count taken*. Times are UTC. The Explorer (v0.5.0) shows the count as a
+sortable *Profiles* column on the Audiences page, and the count, created and
+last-changed dates on each audience's page.
+
+### Folders and names
+
+Each client's output now has the same shape, and every folder says what is in it:
+
+- `AEP Data Dictionaries/<Client> <Sandbox>/` holds the newest workbook, with
+  `Data Dictionary Explorer - …`, `PQL - how each … audience is built`,
+  `Run logs - …` and `SQL - every saved query in …` folders inside.
+- `Archive - older <Client> Data Dictionaries and reports/` holds everything
+  older, one folder per sandbox.
+
+Every file names its client and sandbox — `Data Dictionary - Acme UK Prod -
+<date>.xlsx`, `Audience rules (PQL) - Acme UK Prod - <date>.jsonl` — so a file
+copied out of its folder still says what it is. The dictionary now writes its
+own run log, timed in UTC. The Query Service SQL export (v1.2.0) writes each
+sandbox's saved queries into that sandbox's folder. The code folder
+`data_dictionary/` is now `data_dictionary_explorer_and_audience_tools/`.
 
 ---
 
@@ -58,14 +98,14 @@ workbook, which stands on its own.
 | Destinations tab ![New](https://img.shields.io/badge/New-2D7D46?style=flat-square)<br>`v3.4.23` | Every dataflow that sends audiences out of AEP, and the audiences it sends. |
 | Where it goes ![New](https://img.shields.io/badge/New-2D7D46?style=flat-square)<br>`v3.4.23` | On the Audiences tab, straight after the name: *In use* (a live journey or destination, or another audience built on it), *Not live* (only in journeys not running or dataflows switched off) or *Nothing found using it* -- a candidate to unpublish -- with the journeys and destinations named beside it. Never claimed on a partial read: if the journeys or dataflows could not be fully read, the cell says so. |
 | Fields it reads ![New](https://img.shields.io/badge/New-2D7D46?style=flat-square)<br>`v3.4.23` | On the Audiences tab: *Profile fields it reads* and *Event fields it reads*, named as on the Field Index, and the ids of the audiences it builds on and that build on it (Adobe's own list, inSegment() and segmentMembership). Profile and event are kept apart because the same name -- a customer id, eventType -- can be both, and where it was read from decides which schemas an audience depends on. |
-| One colour scheme, pills ![New](https://img.shields.io/badge/New-2D7D46?style=flat-square)<br>`v3.4.23` | The workbook and the Explorer share one palette (`data_dictionary/dictionary_colours.py`): purple / blue / green by class, the red-amber-green traffic lights, the coverage scale. Categorical columns are pills -- a light fill with bold text of the same hue: Live now, Status, Kind, In Profile, Lifecycle, Evaluation, How it comes in, Destination. |
+| One colour scheme, pills ![New](https://img.shields.io/badge/New-2D7D46?style=flat-square)<br>`v3.4.23` | The workbook and the Explorer share one palette (`data_dictionary_explorer_and_audience_tools/dictionary_colours.py`): purple / blue / green by class, the red-amber-green traffic lights, the coverage scale. Categorical columns are pills -- a light fill with bold text of the same hue: Live now, Status, Kind, In Profile, Lifecycle, Evaluation, How it comes in, Destination. |
 
 **Fixes and improvements**
 
 | Fix | Description |
 | --- | --- |
-| One copy of the journey logic ![Updated](https://img.shields.io/badge/Updated-1F5FA8?style=flat-square)<br>`v3.4.23` | `extract_audiences()` moved from the journey census into `data_dictionary/lineage_sources_journeys_and_destinations.py`, which the census now imports; the streaming triage tool finds destinations through the same module. |
-| Explorer draws, the workbook knows ![Updated](https://img.shields.io/badge/Updated-1F5FA8?style=flat-square)<br>`v3.4.23` | Reading an audience's rule moved out of the Explorer prototype into `data_dictionary/audience_rule_reader.py`, used by the dictionary. The Explorer now only draws what the workbook holds, and has pages for journeys, sources and destinations. |
+| One copy of the journey logic ![Updated](https://img.shields.io/badge/Updated-1F5FA8?style=flat-square)<br>`v3.4.23` | `extract_audiences()` moved from the journey census into `data_dictionary_explorer_and_audience_tools/lineage_sources_journeys_and_destinations.py`, which the census now imports; the streaming triage tool finds destinations through the same module. |
+| Explorer draws, the workbook knows ![Updated](https://img.shields.io/badge/Updated-1F5FA8?style=flat-square)<br>`v3.4.23` | Reading an audience's rule moved out of the Explorer prototype into `data_dictionary_explorer_and_audience_tools/audience_rule_reader.py`, used by the dictionary. The Explorer now only draws what the workbook holds, and has pages for journeys, sources and destinations. |
 | Excel's "found a problem" warning ![Fixed](https://img.shields.io/badge/Fixed-B35A00?style=flat-square)<br>`v3.4.23` | Excel offered to repair every workbook from v3.4.22 on: the Summary tab was unfrozen but its selection still pointed at the removed pane (Excel's log: "Repaired Records: View"). The data was never affected. Fixed in the code; the UK, ROI and HU workbooks already made were corrected without a re-run. |
 
 ---

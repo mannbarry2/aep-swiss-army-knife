@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-data_dictionary/data_dictionary_explorer_html_builder.py  (AEP Swiss Army Knife)
+data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py  (AEP Swiss Army Knife)
 ==========================================================
 PROTOTYPE. Turns a Data Dictionary workbook into ONE web page people can use
 without training: a search box, a page for every field, schema, dataset,
@@ -20,9 +20,9 @@ no internet needed. Open it in Edge or Chrome from the synced OneDrive folder
 Stdlib + openpyxl only.
 
 Usage:
-    python data_dictionary/data_dictionary_explorer_html_builder.py --sandbox=roi-prod
-    python data_dictionary/data_dictionary_explorer_html_builder.py --sandbox=prod --client=<client>
-    python data_dictionary/data_dictionary_explorer_html_builder.py --workbook="...xlsx" [--pql="...jsonl"] [--out="...html"]
+    python data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py --sandbox=roi-prod
+    python data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py --sandbox=prod --client=<client>
+    python data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py --workbook="...xlsx" [--pql="...jsonl"] [--out="...html"]
 The newest "Data Dictionary - <sandbox> - *.xlsx" in any client's data_dictionary
 folder is used (toolkit_internals/output_paths.py); --client= picks one when two
 clients have the sandbox. In a client folder the page goes to
@@ -42,12 +42,12 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-from data_dictionary import dictionary_colours as colours  # noqa: E402  -- the workbook's colours
+from data_dictionary_explorer_and_audience_tools import dictionary_colours as colours  # noqa: E402  -- the workbook's colours
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.4.0"
-SCRIPT_DATE = "2026-11-03"
+SCRIPT_VERSION = "0.5.0"
+SCRIPT_DATE = "2026-11-13"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
 RAW_PQL_MAX = 60_000        # characters of raw rule kept per audience (the rest is in the PQL file)
@@ -84,6 +84,13 @@ def _table(ws, first_header: str) -> list[dict]:
             continue
         out.append({h: v for h, v in zip(head, vals) if h})
     return out
+
+
+def _when(v) -> str:
+    """A workbook date cell -> 'YYYY-MM-DD HH:MM' (UTC, as the workbook holds it); '' when blank."""
+    if isinstance(v, datetime):
+        return v.strftime("%Y-%m-%d %H:%M")
+    return str(v or "")[:16]
 
 
 def _num(v):
@@ -253,6 +260,9 @@ def build_model(wbk: dict, pql: dict, workbook_name: str, label: str = "") -> di
             "why": r.get("Why this score"), "lookback": _num(r.get("Lookback (days)")),
             "base": r.get("Largest base audience"), "basen": _num(r.get("Largest base (profiles)")),
             "where": r.get("Where it goes"),
+            # v0.5.0: latest member count and when Adobe took it; created / modified dates
+            "n": _num(r.get("Profiles (latest count)")), "nat": _when(r.get("Count taken")),
+            "made": _when(r.get("Created")), "changed": _when(r.get("Last modified")),
             "f": sorted({f_ix[p] for p in reads if p in f_ix}), "miss": [p for p in reads if p not in f_ix],
             "fp": sorted({f_ix[p] for p in prof if p in f_ix}), "fe": sorted({f_ix[p] for p in evt if p in f_ix}),
             "depids": _split(r.get("Builds on (audience ids)"), ","),
@@ -355,9 +365,7 @@ def main():
     else:
         # Every client's data_dictionary folder (toolkit_internals/output_paths.py);
         # the same sandbox name in two clients needs --client.
-        found = [(name, p) for name, folder in output_paths.all_folders("data_dictionary")
-                 if not client or name == client
-                 for p in folder.glob(f"Data Dictionary - {sandbox} - *.xlsx")]
+        found = output_paths.newest_dictionary(sandbox, client or "")
         owners = sorted({name or "(no client)" for name, _ in found})
         if len(owners) > 1:
             sys.exit(f"'{sandbox}' has workbooks for {', '.join(owners)} -- pass --client=<name>.")
@@ -368,15 +376,18 @@ def main():
     sandbox = sandbox or (m.group(1) if m else "")
     # A client folder has data_dictionary/, pql/, data_dictionary_explorer/ and
     # archive/ side by side; the old flat folder keeps pql/ and archive/ inside.
+    v2 = output_paths.folders_for_workbook(wb_path)     # one folder per sandbox (2026-11-13)
     split = wb_path.parent.name == "data_dictionary" and (wb_path.parent.parent / "pql").is_dir()
     base = wb_path.parent.parent if split else wb_path.parent
+    pql_dir = v2["pql"] if v2 else base / "pql"
     pql_path = Path(opt("pql")) if opt("pql") else (
-        base / "pql" / f"audiences_pql_{sandbox}_{m.group(2).replace('-', '')}.jsonl" if m else None)
-    out_dir = base / "data_dictionary_explorer" if split else wb_path.parent
+        output_paths.pql_for_workbook(wb_path, opt("sandbox") or "") if v2 else
+        pql_dir / f"audiences_pql_{sandbox}_{m.group(2).replace('-', '')}.jsonl" if m else None)
+    out_dir = v2["explorer"] if v2 else (base / "data_dictionary_explorer" if split else wb_path.parent)
     out = Path(opt("out")) if opt("out") else out_dir / wb_path.name.replace(
         "Data Dictionary - ", "Data Dictionary Explorer - ", 1).replace(".xlsx", ".html")
     if not opt("out"):
-        archive_previous(out_dir, sandbox, base / "archive")
+        archive_previous(out_dir, sandbox, v2["archive"] if v2 else base / "archive")
     out.parent.mkdir(parents=True, exist_ok=True)
 
     print(f"{SCRIPT_NAME} v{SCRIPT_VERSION} ({SCRIPT_DATE})  by {SCRIPT_AUTHOR}")
@@ -1008,6 +1019,7 @@ function audCols() {
     {label: "Status", v: a => a.life, html: a => lifePill(a.life)},
     {label: "Where it goes", v: a => a.where, html: a => a.where ? `<span class="badge ${WHERE_RAG(a.where)}">${h(a.where.split(":")[0].replace(/ \(.*/, ""))}</span><div class="sub">${h(familyWords((a.where.split(":")[1] || "").trim()))}</div>` : '<span class="sub">–</span>'},
     {label: "Complexity", num: true, v: a => num(a.score), html: a => ragBadge(a), tip: "0–100; RED is heaviest for Adobe to evaluate"},
+    {label: "Profiles", num: true, v: a => num(a.n), html: a => num(a.n) !== null && num(a.n) !== undefined && a.n !== "" ? fmt(a.n, 0) : '<span class="sub">–</span>', tip: "Members at Adobe's last count (see the audience for when)"},
     {label: "Fields read", num: true, v: a => a.f.length, html: a => fmt(a.f.length, 0)},
     {label: "Parents", num: true, v: a => a.dep.length, html: a => fmt(a.dep.length, 0), tip: "Audiences this one is built from"},
     {label: "Children", num: true, v: a => a.used.length, html: a => fmt(a.used.length, 0), tip: "Audiences built from this one"},
@@ -1141,7 +1153,7 @@ function pageAudience(i) {
     <p class="say">${noRule ? `This audience has no rule inside Adobe: it was ${a.origin ? `made by <b>${h(a.origin)}</b>` : "uploaded or made elsewhere"}, so there are no fields to trace.`
       : `It reads <b>${plural(a.f.length, "field")}</b>.`}
       ${famSay.length ? ` ${famSay.join("; ")}.` : " It has no parent or child audiences."}</p>
-    <div class="facts"><div>Created by<b>${h(a.by || "–")}</b></div><div>Last changed by<b>${h(a.mod || "–")}</b></div><div>Origin<b>${h(a.origin || "–")}</b></div><div>Looks back<b>${num(a.lookback) ? plural(num(a.lookback), "day") : h(a.lookback || "–")}</b></div><div>Largest parent audience<b>${h(a.base || "–")}${num(a.basen) ? ` (${fmt(a.basen, 0)})` : ""}</b></div><div>Audience ID<b class="mono">${h(a.id)}</b></div></div>
+    <div class="facts"><div>Profiles<b>${a.n !== "" && a.n !== null && a.n !== undefined ? fmt(a.n, 0) : "–"}</b>${a.nat ? `<span class="sub">counted ${h(a.nat)} UTC</span>` : ""}</div><div>Created by<b>${h(a.by || "–")}</b>${a.made ? `<span class="sub">${h(a.made)} UTC</span>` : ""}</div><div>Last changed by<b>${h(a.mod || "–")}</b>${a.changed ? `<span class="sub">${h(a.changed)} UTC</span>` : ""}</div><div>Origin<b>${h(a.origin || "–")}</b></div><div>Looks back<b>${num(a.lookback) ? plural(num(a.lookback), "day") : h(a.lookback || "–")}</b></div><div>Largest parent audience<b>${h(a.base || "–")}${num(a.basen) ? ` (${fmt(a.basen, 0)})` : ""}</b></div><div>Audience ID<b class="mono">${h(a.id)}</b></div></div>
     <h2>Lineage</h2>
     ${lineage([
       {title: "Schemas", items: schemas.map(s => N("s", s)), more: "#a-reads"},

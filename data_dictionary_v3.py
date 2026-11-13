@@ -87,6 +87,11 @@ v3.2 -- Two things ship under this label:
     if its (huge) file manifest 504s under load, the failure is cached so the
     other Profile schemas fail fast instead of each re-hitting the dead snapshot.
 
+v3.4.28 -- Audiences tab: when each audience was created and last modified
+(beside who did it), and its latest member count with when Adobe took it.
+All from the audience listing already read -- no extra calls. The count is
+Adobe's last evaluation snapshot, not a live number. Times are UTC.
+
 v3.4.27 -- System Times tab: every clock that matters, per sandbox. System
 evaluation, snapshot exports, when the member counts were last refreshed, the
 estimator's sample, scheduled SQL and dataflows on a timer, in plain UTC times
@@ -119,7 +124,7 @@ the journeys and destinations behind it, the profile and event fields it reads a
 audiences it builds on and that build on it. The journey half of the journey
 census, left behind when its audience half was folded in (v3.2, 13 Aug), is now
 here; extract_audiences() is shared, not copied
-(data_dictionary/lineage_sources_journeys_and_destinations.py). Never fatal:
+(data_dictionary_explorer_and_audience_tools/lineage_sources_journeys_and_destinations.py). Never fatal:
 a failure costs those columns and says so.
 
 v3.4.22 -- Presentation, for readers who do not work in AEP. A finishing pass
@@ -396,17 +401,17 @@ import snapshot_tables
 import audience_complexity     # beta complexity score for the Audiences tab
 import overlap_report          # dataset overlap -> Overlap cut-list / full report tabs
 from house_xlsx import Book
-from data_dictionary import audience_rule_reader      # which fields / audiences a rule reads
-from data_dictionary import lineage_sources_journeys_and_destinations as lineage  # sources in, journeys + destinations out
-from data_dictionary import dictionary_colours as colours   # one colour scheme with the Explorer
-from data_dictionary import system_times
+from data_dictionary_explorer_and_audience_tools import audience_rule_reader      # which fields / audiences a rule reads
+from data_dictionary_explorer_and_audience_tools import lineage_sources_journeys_and_destinations as lineage  # sources in, journeys + destinations out
+from data_dictionary_explorer_and_audience_tools import dictionary_colours as colours   # one colour scheme with the Explorer
+from data_dictionary_explorer_and_audience_tools import system_times
 
 # ----------------------------------------------------------------------------
 # Constants
 # ----------------------------------------------------------------------------
 SCRIPT_NAME    = "data_dictionary_v3"
-SCRIPT_VERSION = "3.4.27"
-SCRIPT_DATE    = "2026-11-04"
+SCRIPT_VERSION = "3.4.28"
+SCRIPT_DATE    = "2026-11-13"
 SCRIPT_AUTHOR  = "Barry Mann (barrymann.com)"
 AUTHOR_SITE     = "https://barrymann.com"
 AUTHOR_LINKEDIN = "https://www.linkedin.com/in/barrymann/"
@@ -436,6 +441,37 @@ def _use_client_folders(org_id: str) -> None:
     client = output_paths.client_for(org_id)
     if client:
         logger.info(f"Output for client '{client}': {OUTPUT_DIR.parent}")
+
+
+LOG_DIR = OUTPUT_DIR / "logs"
+RUN_TITLE = ""          # e.g. 'Acme UK Prod' -- goes into every file name (v3.4.28)
+SANDBOX_TITLES: dict = {}   # sandbox name -> its full title
+
+
+def _use_sandbox_folders(org_id: str, chosen: list) -> None:
+    """v3.4.28: one folder per sandbox, everything named for what it is
+    (toolkit_internals/output_paths.py, layout v2), and a run log written there
+    from here on. Several sandboxes in one run share one folder named for them."""
+    global OUTPUT_DIR, PQL_DIR, ARCHIVE_DIR, LOG_DIR, RUN_TITLE, SANDBOX_TITLES
+    from toolkit_internals import output_paths
+    titles = [output_paths.sandbox_title(org_id, sb.get("name", ""), sb.get("title", ""))
+              for sb in chosen]
+    SANDBOX_TITLES = {sb.get("name", ""): t for sb, t in zip(chosen, titles)}
+    title = " + ".join(titles) if len(titles) <= 2 else f"{len(titles)} sandboxes"
+    RUN_TITLE = title
+    d = output_paths.sandbox_folders(org_id, title)
+    OUTPUT_DIR, PQL_DIR, ARCHIVE_DIR, LOG_DIR = d["dictionary"], d["pql"], d["archive"], d["logs"]
+    names = "-".join(sb.get("name", "") for sb in chosen) if len(chosen) <= 2 else f"{len(chosen)}-sandboxes"
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        log_path = LOG_DIR / (f"Data Dictionary run log - {title} - "
+                              f"{datetime.now(timezone.utc):%Y-%m-%d %H%M} UTC.log")
+        fh = logging.FileHandler(log_path, encoding="utf-8")
+        fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)-7s] %(message)s", "%H:%M:%S"))
+        logger.addHandler(fh)
+        logger.info(f"Writing to {OUTPUT_DIR}  (run log: {log_path.name})")
+    except OSError as e:
+        logger.warning(f"Could not start the run log in {LOG_DIR} ({e}); carrying on without it.")
 
 IMS_URL = "https://ims-na1.adobelogin.com/ims/token"
 PLATFORM = "https://platform.adobe.io"
@@ -563,7 +599,7 @@ HISTORY_CACHE_VERSION = 5
 # A finished month's batches never change, so each one is cached and a later run
 # reads only the current month. Kept beside the repo: a working file, not a
 # deliverable, so never under AEP_OUTPUT_DIR.
-HISTORY_CACHE_DIR = SCRIPT_DIR / "output" / "field_history_cache"
+HISTORY_CACHE_DIR = SCRIPT_DIR / "output" / "_Tool caches - safe to ignore, not reports" / "field_history_cache"
 # Test / perf / temp datasets can make a field look older than the real feed.
 _HISTORY_SKIP_RE = re.compile(
     r"(?:^|[\s_-])(?:test|tests|testing|perftest|perf|loadtest|temp|tmp|dummy|"
@@ -3079,6 +3115,8 @@ AUDIENCE_COLUMNS = ["Sandbox", "Audience name", "Description", "Audience id",
                     # lineage (v3.4.23)
                     "Profile fields it reads", "Event fields it reads",
                     "Builds on (audience ids)", "Used by (audience ids)",
+                    # who / when / how big (v3.4.28)
+                    "Created", "Last modified", "Profiles (latest count)", "Count taken",
                     "Where it goes", "Live journeys", "Journeys not running", "Destinations"]
 AUD_BUILDS = AUDIENCE_COLUMNS.index("Builds on (audience ids)")
 AUD_USED_BY = AUDIENCE_COLUMNS.index("Used by (audience ids)")
@@ -3086,9 +3124,36 @@ AUD_USED_BY = AUDIENCE_COLUMNS.index("Used by (audience ids)")
 # it can be unpublished.
 AUDIENCE_SHOWN = ["Sandbox", "Audience name", "Description", "Lifecycle", "Where it goes",
                   "Live journeys", "Journeys not running", "Destinations", "Evaluation",
-                  "Tags", "Tag count", "Origin", "Created by", "Last modified by",
+                  "Tags", "Tag count", "Origin", "Profiles (latest count)", "Count taken",
+                  "Created by", "Created", "Last modified by", "Last modified",
                   "PQL (readable)", "Profile fields it reads", "Event fields it reads"]
 AUDIENCE_SHOWN += [c for c in AUDIENCE_COLUMNS if c not in AUDIENCE_SHOWN]
+
+
+def _utc_naive(epoch_s) -> datetime | None:
+    """Epoch seconds -> naive UTC datetime (Excel has no time zones); None if unusable."""
+    try:
+        v = float(epoch_s)
+        if v <= 0:
+            return None
+        return datetime.fromtimestamp(v, tz=timezone.utc).replace(tzinfo=None, microsecond=0)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def audience_when_and_size(a: dict) -> list:
+    """[Created, Last modified, Profiles (latest count), Count taken] from the
+    audience listing itself -- no extra calls. The count is Adobe's last
+    evaluation snapshot (metrics.data.totalProfiles), not a live number; blank
+    when Adobe has never counted it (e.g. a draft)."""
+    created = _utc_naive(a.get("createEpoch") or (a.get("creationTime") or 0) / 1000)
+    modified = _utc_naive(a.get("updateEpoch") or (a.get("updateTime") or 0) / 1000)
+    m = a.get("metrics") or {}
+    data = m.get("data") or {}
+    count = data.get("totalProfiles")
+    count = int(count) if isinstance(count, (int, float)) else ""
+    taken = _utc_naive(m.get("updateEpoch") or (data.get("lastSegmentationTs") or 0) / 1000)
+    return [created or "", modified or "", count, (taken or "") if count != "" else ""]
 
 
 def attach_audiences(token, conf, res, caches):
@@ -3195,6 +3260,7 @@ def attach_audiences(token, conf, res, caches):
             cf["dependents"],
             "; ".join(reads[0]), "; ".join(reads[1]),    # profile, event fields
             ", ".join(builds), "",                       # used-by ids: below
+            *audience_when_and_size(a),
         ])
     # Built on by: every audience whose rule builds on this one, and Adobe's own list.
     for row in rows:
@@ -3300,7 +3366,10 @@ def write_pql_sidecar(res, out_dir: Path, datestr: str) -> Path | None:
     if not entries:
         return None
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"audiences_pql_{res['name']}_{datestr.replace('-', '')}.jsonl"
+    from toolkit_internals import output_paths
+    title = SANDBOX_TITLES.get(res["name"])
+    path = out_dir / (output_paths.pql_name(title, datestr) if title
+                      else f"audiences_pql_{res['name']}_{datestr.replace('-', '')}.jsonl")
     with path.open("w", encoding="utf-8", newline="\n") as fh:
         for e in entries:
             fh.write(json.dumps(e, ensure_ascii=False) + "\n")
@@ -3370,9 +3439,12 @@ def _archive_previous(out_dir: Path, safe_client: str,
     """Move any prior dictionary for this client (or, kind='sidecar', any prior
     audiences_pql sidecar for this sandbox) into ARCHIVE_DIR so the output
     folder only ever holds the newest. Returns how many were moved."""
-    pattern = (f"audiences_pql_{safe_client}_*.jsonl" if kind == "sidecar"
-               else f"Data Dictionary - {safe_client} - *.xlsx")
-    prev = sorted(out_dir.glob(pattern))
+    if kind == "sidecar":
+        title = SANDBOX_TITLES.get(safe_client, safe_client)
+        prev = sorted(set(out_dir.glob(f"audiences_pql_{safe_client}_*.jsonl"))
+                      | set(out_dir.glob(f"Audience rules (PQL) - {title} - *.jsonl")))
+    else:
+        prev = sorted(out_dir.glob(f"Data Dictionary - {safe_client} - *.xlsx"))
     if not prev:
         return 0
     arch = ARCHIVE_DIR
@@ -3540,6 +3612,8 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
     sbs = [str(res.get("name") or "") for res in results if res.get("name")]
     where = "-".join(sbs) if 0 < len(sbs) <= 2 else f"{len(sbs)}-sandboxes"
     safe_client = re.sub(r"[^0-9A-Za-z _-]+", "", where).strip() or "sandbox"
+    if RUN_TITLE:        # the client and sandbox, so the name works outside its folder
+        safe_client = re.sub(r'[<>:"/\\|?*]+', "", RUN_TITLE).strip() or safe_client
     path = OUTPUT_DIR / f"Data Dictionary - {safe_client} - {datestr}.xlsx"
 
     # ...and the titles INSIDE the workbook say the same thing as the filename.
@@ -3947,7 +4021,8 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
          "longer than that (typically a hard-coded store list) is marked "
          "'yes' in 'PQL truncated in sheet' and ends with "
          f"'{PQL_TRUNCATED_MARK}'. The FULL text of every audience's rule is "
-         "in pql/audiences_pql_<sandbox>_<date>.jsonl beside this workbook: one "
+         "in 'Audience rules (PQL) - <client> <sandbox> - <date>.jsonl', in the "
+         "PQL folder beside this workbook: one "
          "JSON line per audience with audience_id, audience_name, format, "
          "raw_pql and readable_pql."),
         ("Some audiences cost far more to run than others",
@@ -4400,12 +4475,16 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
                         cell.font = Font(bold=True, color=fg)
                 if name == "Why this score":
                     cell.alignment = Alignment(wrap_text=True, vertical="top")
-                if name == "Largest base (profiles)" and isinstance(val, int):
+                if name in ("Largest base (profiles)", "Profiles (latest count)") and isinstance(val, int):
                     cell.number_format = "#,##0"
+                if name in ("Created", "Last modified", "Count taken") and isinstance(val, datetime):
+                    cell.number_format = "yyyy-mm-dd hh:mm"
             rr += 1
         widths = dict(zip(AUDIENCE_COLUMNS, [
             16, 46, 50, 36, 12, 14, 34, 10, 20, 32, 32, 70, 13, 50, 11, 12, 10, 22, 12, 12, 12,
-            90, 10, 12, 10, 10, 20, 12, 40, 14, 10, 11, 12, 10, 12, 60, 60, 40, 40, 36, 50, 50, 50]))
+            90, 10, 12, 10, 10, 20, 12, 40, 14, 10, 11, 12, 10, 12, 60, 60, 40, 40,
+            17, 17, 14, 17,                    # Created, Last modified, Profiles, Count taken
+            36, 50, 50, 50]))
         autofit(at, [widths[c] for c in AUDIENCE_SHOWN])
         at.freeze_panes = at.cell(hr + 1, 1).coordinate
         at.auto_filter.ref = (f"A{hr}:"
@@ -5607,6 +5686,7 @@ def run(service: str, sandbox_arg: str | None,
         return
     logger.info(f"Reading {len(chosen)} sandbox(es): "
                 f"{', '.join(sb.get('name', '?') for sb in chosen)}")
+    _use_sandbox_folders(conf["org_id"], chosen)
 
     results = []
     # Org-level lookups shared across sandboxes: the tag vocabulary and the user

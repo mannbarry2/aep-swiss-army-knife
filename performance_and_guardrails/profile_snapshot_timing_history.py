@@ -5,12 +5,12 @@ performance_and_guardrails/profile_snapshot_timing_history.py
 Timing history for the daily batch-segmentation -> profile snapshot pipeline,
 per sandbox: when the system evaluation ran, when the snapshot landed, how long
 each took, and whether the snapshot was ready by the morning. The trend behind
-the single "latest run" that data_dictionary/profile_snapshot_export_tables_inventory.py reports.
+the single "latest run" that data_dictionary_explorer_and_audience_tools/profile_snapshot_export_tables_inventory.py reports.
 
 For each sandbox it:
 
   1. Finds the profile snapshot export dataset on the DEFAULT merge policy (the
-     same "Correct table = YES" logic as data_dictionary/profile_snapshot_export_tables_inventory.py, narrowed to the
+     same "Correct table = YES" logic as data_dictionary_explorer_and_audience_tools/profile_snapshot_export_tables_inventory.py, narrowed to the
      Profile union so the segment-definition snapshot is left out).
   2. Pages that dataset's Catalog batches inside the window. NOTE: Catalog marks
      only the LATEST snapshot batch 'success'; every earlier one is flipped to
@@ -60,7 +60,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from toolkit_internals import credential_loader  # keyring-backed credential store (replaces creds/*.json)
 # Auth, sandbox discovery, merge-policy / snapshot-dataset lookup and the time
 # helpers are shared with the script this one grew out of.
-from data_dictionary import profile_snapshot_export_tables_inventory as st
+from data_dictionary_explorer_and_audience_tools import profile_snapshot_export_tables_inventory as st
 
 # ----------------------------------------------------------------------------
 # Constants

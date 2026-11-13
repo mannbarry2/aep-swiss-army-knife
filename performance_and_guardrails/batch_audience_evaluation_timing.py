@@ -237,7 +237,7 @@ def aep_headers(token, conf, sandbox):
 
 
 # ----------------------------------------------------------------------------
-# Credential bank menu (keyring-backed; same UX as data_dictionary/single_schema_and_sample_data_extractor.py)
+# Credential bank menu (keyring-backed; same UX as data_dictionary_explorer_and_audience_tools/single_schema_and_sample_data_extractor.py)
 # ----------------------------------------------------------------------------
 def menu(services):
     """Prompt for ONE credential set (this tool targets a single sandbox).

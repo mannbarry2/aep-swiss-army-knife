@@ -49,15 +49,15 @@ Every tool was renamed to say what it does and moved into its theme folder. If y
 | `babelfish_query_renamer.py` | [`query_service/query_service_templates_renamer.py`](query_service/query_service_templates_renamer.py) |
 | `audit_batch_schedules_v2.py` | [`query_service/query_service_scheduled_queries_audit.py`](query_service/query_service_scheduled_queries_audit.py) |
 | `qs_postgres_hunt.py` | [`query_service/query_service_external_postgres_client_finder.py`](query_service/query_service_external_postgres_client_finder.py) |
-| `journey_audience_census.py` | [`data_dictionary/journeys_and_audiences_census.py`](data_dictionary/journeys_and_audiences_census.py) |
-| `ajo_journey_export.py` | [`data_dictionary/journey_definitions_full_export.py`](data_dictionary/journey_definitions_full_export.py) |
-| `audit_streaming_schedules.py` | [`data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py`](data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py) |
-| `dd_audience_countdown.py` | [`data_dictionary/data_distiller_audience_expiry_countdown.py`](data_dictionary/data_distiller_audience_expiry_countdown.py) |
-| `single_schema_extractor.py` | [`data_dictionary/single_schema_and_sample_data_extractor.py`](data_dictionary/single_schema_and_sample_data_extractor.py) |
-| `snapshot_tables.py` | [`data_dictionary/profile_snapshot_export_tables_inventory.py`](data_dictionary/profile_snapshot_export_tables_inventory.py) |
-| `overlap_report.py` | [`data_dictionary/profile_dataset_overlap_report.py`](data_dictionary/profile_dataset_overlap_report.py) |
-| `audience_complexity.py` | [`data_dictionary/audience_complexity_score.py`](data_dictionary/audience_complexity_score.py) |
-| `release_notes_html.py` | [`data_dictionary/release_notes_html_builder.py`](data_dictionary/release_notes_html_builder.py) |
+| `journey_audience_census.py` | [`data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py`](data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py) |
+| `ajo_journey_export.py` | [`data_dictionary_explorer_and_audience_tools/journey_definitions_full_export.py`](data_dictionary_explorer_and_audience_tools/journey_definitions_full_export.py) |
+| `audit_streaming_schedules.py` | [`data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py`](data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py) |
+| `dd_audience_countdown.py` | [`data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py`](data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py) |
+| `single_schema_extractor.py` | [`data_dictionary_explorer_and_audience_tools/single_schema_and_sample_data_extractor.py`](data_dictionary_explorer_and_audience_tools/single_schema_and_sample_data_extractor.py) |
+| `snapshot_tables.py` | [`data_dictionary_explorer_and_audience_tools/profile_snapshot_export_tables_inventory.py`](data_dictionary_explorer_and_audience_tools/profile_snapshot_export_tables_inventory.py) |
+| `overlap_report.py` | [`data_dictionary_explorer_and_audience_tools/profile_dataset_overlap_report.py`](data_dictionary_explorer_and_audience_tools/profile_dataset_overlap_report.py) |
+| `audience_complexity.py` | [`data_dictionary_explorer_and_audience_tools/audience_complexity_score.py`](data_dictionary_explorer_and_audience_tools/audience_complexity_score.py) |
+| `release_notes_html.py` | [`data_dictionary_explorer_and_audience_tools/release_notes_html_builder.py`](data_dictionary_explorer_and_audience_tools/release_notes_html_builder.py) |
 | `guardrail_audit.py` | [`performance_and_guardrails/platform_guardrails_scoreboard.py`](performance_and_guardrails/platform_guardrails_scoreboard.py) |
 | `guardrail_audit_pptx.py` | [`performance_and_guardrails/platform_guardrails_scoreboard_slide.py`](performance_and_guardrails/platform_guardrails_scoreboard_slide.py) |
 | `dataset_census.py` | [`performance_and_guardrails/profile_enabled_datasets_per_class_census.py`](performance_and_guardrails/profile_enabled_datasets_per_class_census.py) |
@@ -95,18 +95,18 @@ The toolkit spans two product ranges:
 | [`ingestion/failed_batch_file_downloader.py`](ingestion/failed_batch_file_downloader.py) | Lists recent batches, then downloads a chosen batch's files locally. |
 | [`ingestion/failed_batches_summary_report.py`](ingestion/failed_batches_summary_report.py) | Exports a CSV summary of every batch that failed in the last N hours. |
 | [`ingestion/luma_demo_sandbox_builder_and_event_feeder.py`](ingestion/luma_demo_sandbox_builder_and_event_feeder.py) | **Writer, demo sandboxes only.** Builds Adobe's Luma demo in a sandbox (schemas, datasets, 6,104 rows moved up to today) feeds it fresh synthetic events, and creates 19 demo audiences. Read-only without `--apply`. See **[its guide](docs/tools/luma_demo_sandbox_builder_and_event_feeder.md)**. |
-| [`data_dictionary/journeys_and_audiences_census.py`](data_dictionary/journeys_and_audiences_census.py) | Census of **journeys and audiences** (audiences formerly = segments). `--list` maps every AJO journey to the **audience behind it** (read-audience or qualification); `--audiences` inventories the **whole audience estate** across sandboxes with tags, evaluation type and the segmentation rule (PQL) rendered readable. |
+| [`data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py`](data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py) | Census of **journeys and audiences** (audiences formerly = segments). `--list` maps every AJO journey to the **audience behind it** (read-audience or qualification); `--audiences` inventories the **whole audience estate** across sandboxes with tags, evaluation type and the segmentation rule (PQL) rendered readable. |
 | [`query_service/query_service_scheduled_queries_audit.py`](query_service/query_service_scheduled_queries_audit.py) | Audits every sandbox's Query Service schedules, classifies each (SEGMENTATION / QUERY / CRON), flags anomalies (ODD_TIME, ONCE, DISABLED, LATE), and writes a tabbed XLSX + CSV. |
-| [`data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py`](data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py) | Catalogues and triages streaming audiences/segments in a sandbox (read-only) — live from AEP or from a local file dump. |
+| [`data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py`](data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py) | Catalogues and triages streaming audiences/segments in a sandbox (read-only) — live from AEP or from a local file dump. |
 | [`performance_and_guardrails/batch_audience_evaluation_timing.py`](performance_and_guardrails/batch_audience_evaluation_timing.py) | Measures how long batch audience evaluation actually takes in a sandbox (read-only). |
 | [`platform_access_and_audit/user_activity_log_from_audit_events.py`](platform_access_and_audit/user_activity_log_from_audit_events.py) | Who is actively using AEP: per-user **activity** (not sign-ins) from the audit log over the last N days, with the tech-account suppression-list noise excluded and counted separately. |
 | [`parked/audience_renamer.py`](parked/audience_renamer.py) | **IN DEVELOPMENT — DO NOT USE.** Parked, unfinished: renaming a development sandbox's audiences to a naming convention. Refuses to run. |
 | [`data_dictionary_v3.py`](data_dictionary_v3.py) | **Data Dictionary v3.4.** Sucks out every XDM schema, filters to the ones that matter, and writes a tabbed, *strictly-confidential* workbook: a master field index, one tab per schema (ready for Claude → Mermaid ERDs), a Datasets/SQL-table map, an Audiences tab, with `--data-dict` real field coverage + top-10 example values sampled in-memory (PII starred), and with `--history` (beta) how many months of unbroken data each field has. Lineage either side: where data comes from (Sources, *Fed by*) and where every audience goes (Journeys, Destinations, *Where it goes*). [Release notes](RELEASE_NOTES.md). |
-| [`data_dictionary/release_notes_html_builder.py`](data_dictionary/release_notes_html_builder.py) | Builds `RELEASE_NOTES.html`, the colour edition of the Data Dictionary release notes (laid out like Adobe Experience League release notes), from `RELEASE_NOTES.md`. Re-run it after editing the Markdown. Stdlib only. |
-| [`data_dictionary/data_dictionary_explorer_html_builder.py`](data_dictionary/data_dictionary_explorer_html_builder.py) | **Prototype.** Turns a Data Dictionary workbook into one self-contained web page: search, a page per field / schema / dataset / audience / journey / source, and clickable lineage from source to the journeys and destinations each audience goes to. Draws the workbook only; no Adobe calls. See [Explorer](#explorer-prototype-the-workbook-as-a-web-page). |
-| [`data_dictionary/distribution_pack_builder.py`](data_dictionary/distribution_pack_builder.py) | Builds the hand-on pack: one zip with, per market, the Explorer and its workbook plus a READ ME FIRST page, the Data Dictionary version in every name. Unzip and open: no access, no install. Share it from the SharePoint distribution folder. No Adobe calls. |
-| [`data_dictionary/lineage_sources_journeys_and_destinations.py`](data_dictionary/lineage_sources_journeys_and_destinations.py) | Library: where data comes from (every dataflow into a dataset) and where audiences go (AJO journeys, destination dataflows), for the Data Dictionary's lineage tabs. The journey census and the streaming triage use it too. See [Lineage](#lineage-where-data-comes-from-where-audiences-go). |
-| [`data_dictionary/audience_rule_reader.py`](data_dictionary/audience_rule_reader.py) | Library: the fields and audiences an audience rule reads, for the Audiences tab's *Fields it reads* and *Builds on*. |
+| [`data_dictionary_explorer_and_audience_tools/release_notes_html_builder.py`](data_dictionary_explorer_and_audience_tools/release_notes_html_builder.py) | Builds `RELEASE_NOTES.html`, the colour edition of the Data Dictionary release notes (laid out like Adobe Experience League release notes), from `RELEASE_NOTES.md`. Re-run it after editing the Markdown. Stdlib only. |
+| [`data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py`](data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py) | **Prototype.** Turns a Data Dictionary workbook into one self-contained web page: search, a page per field / schema / dataset / audience / journey / source, and clickable lineage from source to the journeys and destinations each audience goes to. Draws the workbook only; no Adobe calls. See [Explorer](#explorer-prototype-the-workbook-as-a-web-page). |
+| [`data_dictionary_explorer_and_audience_tools/distribution_pack_builder.py`](data_dictionary_explorer_and_audience_tools/distribution_pack_builder.py) | Builds the hand-on pack: one zip with, per market, the Explorer and its workbook plus a READ ME FIRST page, the Data Dictionary version in every name. Unzip and open: no access, no install. Share it from the SharePoint distribution folder. No Adobe calls. |
+| [`data_dictionary_explorer_and_audience_tools/lineage_sources_journeys_and_destinations.py`](data_dictionary_explorer_and_audience_tools/lineage_sources_journeys_and_destinations.py) | Library: where data comes from (every dataflow into a dataset) and where audiences go (AJO journeys, destination dataflows), for the Data Dictionary's lineage tabs. The journey census and the streaming triage use it too. See [Lineage](#lineage-where-data-comes-from-where-audiences-go). |
+| [`data_dictionary_explorer_and_audience_tools/audience_rule_reader.py`](data_dictionary_explorer_and_audience_tools/audience_rule_reader.py) | Library: the fields and audiences an audience rule reads, for the Audiences tab's *Fields it reads* and *Builds on*. |
 
 The tools are credential-driven and tenant-aware, so the same scripts run
 cleanly across multiple Adobe orgs without folder collisions. `creds/*.json`
@@ -336,7 +336,7 @@ python platform_access_and_audit/credential_keyring_manager_and_access_probe.py 
 python platform_access_and_audit/credential_keyring_manager_and_access_probe.py --all      # validate every set in ./creds/
 ```
 
-## data_dictionary/journeys_and_audiences_census.py
+## data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py
 
 Lists every **Adobe Journey Optimizer** journey in a sandbox and pulls out the
 **audience behind each one** — whether the journey *reads* an audience or is
@@ -356,7 +356,7 @@ api-key that's *AJO-subscribed* — `--creds` picks the token credential,
 key. Once an admin enables one credential fully for AJO, drop the hybrid and
 just use `--creds`. Read-only, stdlib-only.
 
-Run it **bare** (`python data_dictionary/journeys_and_audiences_census.py`) and it prompts you through the
+Run it **bare** (`python data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py`) and it prompts you through the
 choices — pick the token credential, then pick the AJO-subscribed credential
 for the `x-api-key` — and lists the whole estate. The header names both
 credentials (e.g. `Token from: acme alpha … Api-key from: acme beta`) and a
@@ -365,9 +365,9 @@ first N; `--xlsx` writes `output/ajo_journeys_<creds>_<sandbox>_<date>.xlsx`
 (needs `openpyxl`).
 
 ```
-python data_dictionary/journeys_and_audiences_census.py                                   # bare: prompts for both creds, lists all
-python data_dictionary/journeys_and_audiences_census.py --creds "acme alpha" --api-key <key> --list --limit 10 --xlsx
-python data_dictionary/journeys_and_audiences_census.py --creds "acme alpha" --api-key <key> <journeyId> [<journeyId> ...]
+python data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py                                   # bare: prompts for both creds, lists all
+python data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py --creds "acme alpha" --api-key <key> --list --limit 10 --xlsx
+python data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py --creds "acme alpha" --api-key <key> <journeyId> [<journeyId> ...]
 ```
 
 ## query_service/query_service_scheduled_queries_audit.py
@@ -402,7 +402,7 @@ python query_service/query_service_scheduled_queries_audit.py            # inter
 python query_service/query_service_scheduled_queries_audit.py prod       # pick a credential set by stem
 ```
 
-## data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py
+## data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py
 
 Catalogues and triages the **streaming audiences/segments** in a sandbox — a
 read-only inventory used to plan the move to streaming (HTS) evaluation. Pick a
@@ -412,9 +412,9 @@ with the detail needed to decide what to migrate, and writes the catalogue to
 `./output/`.
 
 ```
-python data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py                 # interactive: pick a credential set, live from AEP
-python data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py my-tenant       # pick by stem
-python data_dictionary/streaming_audiences_high_throughput_upgrade_triage.py my-tenant --source=files   # offline, from a local dump
+python data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py                 # interactive: pick a credential set, live from AEP
+python data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py my-tenant       # pick by stem
+python data_dictionary_explorer_and_audience_tools/streaming_audiences_high_throughput_upgrade_triage.py my-tenant --source=files   # offline, from a local dump
 ```
 
 ## performance_and_guardrails/batch_audience_evaluation_timing.py
@@ -467,7 +467,7 @@ credentials are not entitled for it, the token dies within ~24h, and Adobe can
 change the endpoint without notice — so it's for inspection and reporting, not
 automation. See [its README](reference/ajo-journey-export/README.md) for the token dance
 and the gotchas (lowercase sandbox name, stale list names vs `/latest` names).
-Complements `data_dictionary/journeys_and_audiences_census.py`, which uses the supported gateway but
+Complements `data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py`, which uses the supported gateway but
 cannot see inside the journey.
 
 ```
@@ -476,7 +476,7 @@ export AJO_BEARER_TOKEN="eyJ..." AJO_ORG_ID="...@AdobeOrg" AJO_SANDBOX=prod
 node ajo-journey-export.mjs --out ./export-2026-09
 ```
 
-**Python port: `data_dictionary/journey_definitions_full_export.py`.** Same endpoint, same raw output
+**Python port: `data_dictionary_explorer_and_audience_tools/journey_definitions_full_export.py`.** Same endpoint, same raw output
 (per-journey JSON + `index.csv` with Craig's columns — the two are
 interchangeable), in the knife's house style, **plus a readable workbook**
 `output/AJO Journeys - <sandbox> - <date>.xlsx` in the Data Dictionary style:
@@ -505,11 +505,11 @@ steps at the prompt and again on a 401/403. A screenshot of exactly where the
 token sits in DevTools is still to be added (it needs redacting first).
 
 ```
-python data_dictionary/journey_definitions_full_export.py aep-prod --sandbox=prod            # paste token at the prompt
-python data_dictionary/journey_definitions_full_export.py aep-prod --sandbox=dev --journey=<uid>
-python data_dictionary/journey_definitions_full_export.py --org-id=...@AdobeOrg --sandbox=prod --token=eyJ...
-python data_dictionary/journey_definitions_full_export.py aep-prod --from-dir=output/ajo-journeys_dev_2026-09-25   # rebuild the workbook, no token
-python data_dictionary/journey_definitions_full_export.py aep-prod --sandbox=prod --no-xlsx  # Craig's raw output only
+python data_dictionary_explorer_and_audience_tools/journey_definitions_full_export.py aep-prod --sandbox=prod            # paste token at the prompt
+python data_dictionary_explorer_and_audience_tools/journey_definitions_full_export.py aep-prod --sandbox=dev --journey=<uid>
+python data_dictionary_explorer_and_audience_tools/journey_definitions_full_export.py --org-id=...@AdobeOrg --sandbox=prod --token=eyJ...
+python data_dictionary_explorer_and_audience_tools/journey_definitions_full_export.py aep-prod --from-dir=output/ajo-journeys_dev_2026-09-25   # rebuild the workbook, no token
+python data_dictionary_explorer_and_audience_tools/journey_definitions_full_export.py aep-prod --sandbox=prod --no-xlsx  # Craig's raw output only
 ```
 
 **Known limit — lineage.** Because this is scraped from the UI's private API,
@@ -657,7 +657,7 @@ python platform_access_and_audit/who_can_do_what_permissions_audit.py --user=som
 python platform_access_and_audit/who_can_do_what_permissions_audit.py --role="Sandbox Administrators" --days=90
 ```
 
-## data_dictionary/profile_dataset_overlap_report.py  *(folded into the Data Dictionary)*
+## data_dictionary_explorer_and_audience_tools/profile_dataset_overlap_report.py  *(folded into the Data Dictionary)*
 
 The Profile store's **dataset overlap report**, turned from a wall of
 comma-separated dataset ids into something readable. Every row of that report
@@ -677,12 +677,12 @@ the overlap report on its own. `probe` tests which preview-sample-status
 endpoints answer and writes `overlap_probe_<sandbox>.xlsx`.
 
 ```
-python data_dictionary/profile_dataset_overlap_report.py dataset aep-prod --sandbox=prod
-python data_dictionary/profile_dataset_overlap_report.py dataset aep-prod --sandbox=prod --date=2026-10-04
-python data_dictionary/profile_dataset_overlap_report.py identity aep-prod --sandbox=prod       # namespace distribution
+python data_dictionary_explorer_and_audience_tools/profile_dataset_overlap_report.py dataset aep-prod --sandbox=prod
+python data_dictionary_explorer_and_audience_tools/profile_dataset_overlap_report.py dataset aep-prod --sandbox=prod --date=2026-10-04
+python data_dictionary_explorer_and_audience_tools/profile_dataset_overlap_report.py identity aep-prod --sandbox=prod       # namespace distribution
 ```
 
-## data_dictionary/audience_complexity_score.py  *(beta, folded into the Data Dictionary)*
+## data_dictionary_explorer_and_audience_tools/audience_complexity_score.py  *(beta, folded into the Data Dictionary)*
 
 A crude 0-100 **complexity score** for an AEP audience, read off its PQL and
 the audience record, with a RED / AMBER / GREEN on top. Not all audiences are
@@ -776,8 +776,8 @@ dot-notation path with Ctrl-F; the Tab column says which sheet it's on),
 **Schemas** (one row per kept schema), **Datasets** (friendly name → SQL table
 name), **Audiences** (every audience, its rule, and — new in v3.4.6 — its
 **complexity score**, see below), **Snapshot Summary** / **Snapshot Tables**
-(folded in from `data_dictionary/profile_snapshot_export_tables_inventory.py`), **Overlap cut-list** / **Overlap full
-report** (folded in from `data_dictionary/profile_dataset_overlap_report.py`, v3.4.7: which datasets the
+(folded in from `data_dictionary_explorer_and_audience_tools/profile_snapshot_export_tables_inventory.py`), **Overlap cut-list** / **Overlap full
+report** (folded in from `data_dictionary_explorer_and_audience_tools/profile_dataset_overlap_report.py`, v3.4.7: which datasets the
 profiles are built from, what expiring one would save, and — because a sudden
 new combination is a new route in — where a jump in the profile count came
 from), then **one tab per schema**. Each schema tab opens with a title block
@@ -828,7 +828,7 @@ added in v3.4.5 / v3.4.6:
   | Breadth / other | Ordered event sequences, very many conditions, lists of 100+ values, more than one merge policy, a negated event step, Adobe's performance warning overridden at save. | small amounts, capped |
 
   RED is 55 and over, AMBER 30 to 54. The scoring is pure functions in
-  [`data_dictionary/audience_complexity_score.py`](data_dictionary/audience_complexity_score.py) (developed standalone,
+  [`data_dictionary_explorer_and_audience_tools/audience_complexity_score.py`](data_dictionary_explorer_and_audience_tools/audience_complexity_score.py) (developed standalone,
   folded in); the weights are constants at the top of that file and are a
   first cut to be argued with. The usual fix for a RED is to shorten the
   lookback, or move the sum / count upstream into a computed attribute and
@@ -980,28 +980,28 @@ The workbook holds both ends of the lineage the schemas and fields sit between
   from other systems and Data Distiller queries are not seen.
 
 The logic lives in two libraries the dictionary imports:
-[`data_dictionary/lineage_sources_journeys_and_destinations.py`](data_dictionary/lineage_sources_journeys_and_destinations.py)
+[`data_dictionary_explorer_and_audience_tools/lineage_sources_journeys_and_destinations.py`](data_dictionary_explorer_and_audience_tools/lineage_sources_journeys_and_destinations.py)
 (sources, journeys, destinations; the journey census and the streaming triage
 use it too) and
-[`data_dictionary/audience_rule_reader.py`](data_dictionary/audience_rule_reader.py)
+[`data_dictionary_explorer_and_audience_tools/audience_rule_reader.py`](data_dictionary_explorer_and_audience_tools/audience_rule_reader.py)
 (the fields and audiences a rule reads).
 
 The workbook and the Explorer share one colour scheme,
-[`data_dictionary/dictionary_colours.py`](data_dictionary/dictionary_colours.py):
+[`data_dictionary_explorer_and_audience_tools/dictionary_colours.py`](data_dictionary_explorer_and_audience_tools/dictionary_colours.py):
 purple / blue / green by class, the traffic lights, the coverage scale. Categorical
 columns (Live now, Status, Kind, In Profile, Lifecycle, Evaluation, How it comes
 in, Destination) are pills: a light fill with bold text of the same hue.
 
 ### Explorer (prototype): the workbook as a web page
 
-[`data_dictionary/data_dictionary_explorer_html_builder.py`](data_dictionary/data_dictionary_explorer_html_builder.py)
+[`data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py`](data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py)
 turns a finished workbook (and its PQL file) into **one .html file** for people
 who would otherwise need training to find their way round the workbook. It
 only draws what the workbook holds. The workbook stands alone, and the Explorer
 works nothing out for itself. It makes no Adobe calls and takes seconds:
 
 ```
-python data_dictionary/data_dictionary_explorer_html_builder.py --sandbox=roi-prod
+python data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py --sandbox=roi-prod
 ```
 
 It writes `Data Dictionary Explorer - <sandbox> - <date>.html` next to the

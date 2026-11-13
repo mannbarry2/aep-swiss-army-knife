@@ -58,7 +58,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from toolkit_internals import credential_loader
 from platform_access_and_audit import user_activity_log_from_audit_events as ul
 import data_dictionary_v3 as dd
-from data_dictionary import profile_snapshot_export_tables_inventory as st
+from data_dictionary_explorer_and_audience_tools import profile_snapshot_export_tables_inventory as st
 from toolkit_internals.house_style_excel_writer import Book
 
 SCRIPT_NAME = "who_can_do_what_permissions_audit"
@@ -68,7 +68,7 @@ SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
 OUTPUT_DIR = Path(os.environ.get("AEP_OUTPUT_DIR") or Path(__file__).resolve().parents[1] / "output")
 ACL = "https://platform.adobe.io/data/foundation/access-control"
-CACHE = Path(__file__).resolve().parents[1] / "output" / "user_directory_cache.json"  # local
+CACHE = Path(__file__).resolve().parents[1] / "output" / "_Tool caches - safe to ignore, not reports" / "user_directory_cache.json"  # local
 TECH = ("@techacct.adobe.com", "@adobeid", "@adobeservice")
 AUDIT_TYPES = {"Role", "Permission", "Permission Set", "Policy", "Access Control Policy"}
 logger = ul.logger

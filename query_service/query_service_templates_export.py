@@ -154,6 +154,8 @@ MY_USER_IDS: list[dict]  = []
 _LABELS_BY_ID: dict  = {}
 TENANT               = ""
 SQL_DIR: Path | None = None
+_CLIENT = ""
+CACHE_DIR: Path | None = None
 
 
 def apply_config(conf: dict, service: str) -> None:
@@ -162,7 +164,7 @@ def apply_config(conf: dict, service: str) -> None:
     folder, and clears any cached token from a previous credential set."""
     global CRED_SERVICE, _CFG, BEARER_TOKEN, CLIENT_ID, CLIENT_SECRET, API_KEY
     global ORG_ID, OAUTH_URL, SCOPES, SANDBOX, SANDBOX_NAMES
-    global MY_USER_IDS, _LABELS_BY_ID, TENANT, SQL_DIR, _CACHED_TOKEN
+    global MY_USER_IDS, _LABELS_BY_ID, TENANT, SQL_DIR, _CACHED_TOKEN, _CLIENT, CACHE_DIR
     CRED_SERVICE  = service
     _CFG          = conf
     BEARER_TOKEN  = conf.get("bearer_token", "")
@@ -178,14 +180,21 @@ def apply_config(conf: dict, service: str) -> None:
     _LABELS_BY_ID = {e["id"]: e["label"] for e in MY_USER_IDS}
     TENANT        = tenant_for_org(ORG_ID)
     SQL_DIR       = Path(os.environ.get("AEP_OUTPUT_DIR") or SCRIPT_DIR / "output") / "sql" / TENANT
+    # 2026-11-13: a client listed in config.json keeps its SQL in its own top
+    # folder, so clients never share a combined file (toolkit_internals/output_paths.py).
+    # A client listed in config.json gets one folder per sandbox (export_by_sandbox).
+    from toolkit_internals import output_paths
+    _CLIENT = output_paths.client_for(ORG_ID)
+    CACHE_DIR = (SCRIPT_DIR / "output" / "_Tool caches - safe to ignore, not reports"
+                 / "query_service_snapshots" / TENANT)
     _CACHED_TOKEN = None
 
 # ============================================================================
 
 # Script identity (shown in the startup banner).
 SCRIPT_NAME    = "query_service_templates_export"
-SCRIPT_VERSION = "1.1.0"
-SCRIPT_DATE    = "2026-07-24"
+SCRIPT_VERSION = "1.2.0"
+SCRIPT_DATE    = "2026-11-13"
 SCRIPT_AUTHOR  = "Barry Mann (barrymann.com)"
 
 TEMPLATES_URL = "https://platform.adobe.io/data/foundation/query/query-templates"
@@ -430,10 +439,11 @@ def sanitize_filename(name: str) -> str:
     return s or "untitled"
 
 
-def save_template_sql(template: dict, dest_dir: Path) -> Path:
-    """Write the template's SQL to dest_dir/<sandbox>/<name>.sql with a header."""
+def save_template_sql(template: dict, dest_dir: Path, flat: bool = False) -> Path:
+    """Write the template's SQL to dest_dir/<sandbox>/<name>.sql with a header
+    (flat=True: straight into dest_dir, which is already the sandbox's folder)."""
     sandbox = template.get("_sandbox", "unknown")
-    sandbox_dir = dest_dir / sanitize_filename(sandbox)
+    sandbox_dir = dest_dir if flat else dest_dir / sanitize_filename(sandbox)
     sandbox_dir.mkdir(parents=True, exist_ok=True)
     name    = template.get("name", "") or "untitled"
     tid     = template.get("id", "")
@@ -515,10 +525,10 @@ def audience_name(sql: str) -> str | None:
 
 
 def _now_iso() -> str:
-    """Local time with timezone offset, second precision -- e.g.
-    '2026-05-18T14:00:00+01:00'. Goes into snapshot + mega-file headers."""
-    from datetime import datetime
-    return datetime.now().astimezone().isoformat(timespec="seconds")
+    """UTC, to the minute, and says so (house rule 24) -- e.g.
+    '2026-11-13 10:40 UTC'. Goes into snapshot + combined-file headers."""
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def write_tenant_snapshot(templates: list[dict], dest_dir: Path,
@@ -562,19 +572,25 @@ def write_tenant_snapshot(templates: list[dict], dest_dir: Path,
     return snapshot_path
 
 
-def write_cross_tenant_mega_markdown(sql_root: Path) -> Path:
+def _read_snapshots(sql_root: Path) -> list[dict]:
+    out: list[dict] = []
+    for snap_path in sorted(sql_root.glob("*/_snapshot.json")):
+        try:
+            out.append(json.loads(snap_path.read_text(encoding="utf-8")))
+        except Exception as e:
+            logger.error(f"Skipping malformed snapshot {snap_path}: {e}")
+    return out
+
+
+def write_cross_tenant_mega_markdown(sql_root: Path, snapshots: list | None = None,
+        out_path: Path | None = None) -> Path:
     """Read every tenant's _snapshot.json under sql_root and assemble ONE
     cross-tenant Markdown file at sql_root/all_queries_mega_file.md. Each run
     refreshes its own tenant snapshot; other tenants' snapshots are preserved,
     so the mega file accumulates a complete cross-org archive."""
-    snapshots: list[dict] = []
-    for snap_path in sorted(sql_root.glob("*/_snapshot.json")):
-        try:
-            snapshots.append(json.loads(snap_path.read_text(encoding="utf-8")))
-        except Exception as e:
-            logger.error(f"Skipping malformed snapshot {snap_path}: {e}")
+    snapshots = list(snapshots) if snapshots is not None else _read_snapshots(sql_root)
 
-    md_path = sql_root / "all_queries_mega_file.md"
+    md_path = out_path or sql_root / "all_queries_mega_file.md"
 
     lines: list[str] = []
     lines.append("# AEP Query Templates - All Tenants")
@@ -683,20 +699,16 @@ def _rtf_escape(text: str) -> str:
     return "".join(out)
 
 
-def write_cross_tenant_rtf(sql_root: Path) -> Path:
+def write_cross_tenant_rtf(sql_root: Path, snapshots: list | None = None,
+        out_path: Path | None = None) -> Path:
     """Assemble the same content as the mega Markdown file into a neat,
     formatted RTF document at sql_root/all_queries.rtf -- a title header,
     per-tenant / per-sandbox sections, bold query names, greyed metadata,
     and SQL in a monospace font. Reads the same _snapshot.json files, so it
     is purely a local render -- no network, no writes to AEP."""
-    snapshots: list[dict] = []
-    for snap_path in sorted(sql_root.glob("*/_snapshot.json")):
-        try:
-            snapshots.append(json.loads(snap_path.read_text(encoding="utf-8")))
-        except Exception as e:
-            logger.error(f"Skipping malformed snapshot {snap_path}: {e}")
+    snapshots = list(snapshots) if snapshots is not None else _read_snapshots(sql_root)
 
-    rtf_path = sql_root / "all_queries.rtf"
+    rtf_path = out_path or sql_root / "all_queries.rtf"
     total_valid = sum(
         sum(1 for t in s.get("templates", []) if looks_like_valid_sql(t.get("sql", "")))
         for s in snapshots
@@ -771,7 +783,7 @@ def write_cross_tenant_rtf(sql_root: Path) -> Path:
 # Adobe provisions service/integration accounts (the AEP Insights Enablement
 # data-warehouse loaders, Bizible, sample_data, etc.) under the "@AdobeID"
 # IMS namespace. Real human users authenticate with hex userIds suffixed by
-# their org domain (e.g. "@dow.com"). "@AdobeID" is therefore a clean,
+# their org domain (e.g. "@<client domain>"). "@AdobeID" is therefore a clean,
 # org-independent marker for "this is a system query, not human-authored".
 _SYSTEM_OWNER_SUFFIX = "@AdobeID"
 
@@ -992,6 +1004,67 @@ def select_sandboxes(flags: dict) -> list[str]:
     return chosen or available
 
 
+def export_by_sandbox(templates: list[dict], sandboxes: list[str], flags: dict) -> None:
+    """v1.2.0 -- a client listed in config.json: everything for a sandbox goes in
+    that sandbox's own folder, beside its Data Dictionary, and every name says
+    whose queries, which sandbox and when (house rules 20, 24):
+
+      AEP Data Dictionaries/<Sandbox>/SQL - every saved query in <Sandbox>/
+        Saved queries - <Client> - <Sandbox> - <date>.rtf / .md   (newest only)
+        Each saved query as its own file - <Sandbox>/<name>.sql
+      older combined files -> that sandbox's archive folder.
+    The run's snapshot is run-to-run state, so it stays in the repo's output/
+    (house rule 21)."""
+    import shutil
+    from datetime import datetime, timezone
+    from toolkit_internals import output_paths
+    label = output_paths.client_label(_CLIENT)
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    entries = json.loads(write_tenant_snapshot(
+        templates, CACHE_DIR, annotate_audiences=flags.get("dd_audiences", False)
+    ).read_text(encoding="utf-8"))
+    titles = {r["name"]: r["title"] for r in _sandbox_records()}
+    for sb in sandboxes:
+        mine = [t for t in templates if t.get("_sandbox") == sb]
+        if not mine:
+            continue
+        title = output_paths.sandbox_title(ORG_ID, sb, titles.get(sb, ""))
+        d = output_paths.sandbox_folders(ORG_ID, title)
+        home = d["dictionary"] / f"SQL - every saved query in {title}"
+        each = home / f"Each saved query as its own file - {title}"
+        # Older combined files, and .sql files for queries that no longer
+        # exist, go to the sandbox's archive: the folder only holds this run.
+        keep = {f"{sanitize_filename(t.get('name', '') or 'untitled')}.sql" for t in mine}
+        stale = [p for p in home.glob("Saved queries - *") if today not in p.name]
+        stale += [p for p in each.glob("*.sql") if p.name not in keep] if each.exists() else []
+        for p in stale:
+            dest = d["archive"] / f"SQL - {title}" / p.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(p), str(dest))
+        for t in mine:
+            save_template_sql(t, each, flat=True)
+        snap = {**{k: v for k, v in entries.items() if k != "templates"},
+                "tenant": title, "sandboxes": [sb],
+                "templates": [e for e in entries["templates"] if e.get("sandbox") == sb]}
+        stem = f"Saved queries - {title} - {today}"
+        write_cross_tenant_mega_markdown(home, [snap], home / f"{stem}.md")
+        write_cross_tenant_rtf(home, [snap], home / f"{stem}.rtf")
+        logger.info(f"{title}: {len(mine)} saved quer(ies) -> {home}")
+
+
+def _sandbox_records() -> list[dict]:
+    """[{name, title}] for the org's sandboxes; [] if the listing fails."""
+    try:
+        headers = auth_headers(sandbox="")
+        headers.pop("x-sandbox-name", None)
+        status, text = http_request("GET", SANDBOX_URL, headers)
+        data = json.loads(text) if 200 <= status < 300 else {}
+        return [{"name": x.get("name"), "title": x.get("title", "")} for x in data.get("sandboxes") or []]
+    except Exception as e:
+        logger.debug(f"sandbox titles unavailable ({e}); using names")
+        return []
+
+
 def run_for_cred(service: str, flags: dict) -> None:
     """Run the full read-only fetch+export pipeline for one credential set."""
     try:
@@ -1010,7 +1083,8 @@ def run_for_cred(service: str, flags: dict) -> None:
     #    out sql/<sandbox>/ folders BEFORE fetching so the structure is visible
     #    (and any listing failure stops us early).
     sandboxes = select_sandboxes(flags)
-    prepare_folder_structure(sandboxes)
+    if not _CLIENT:
+        prepare_folder_structure(sandboxes)
 
     # 2. Fetch every template from every accessible sandbox (no owner filter --
     #    a fetcher pulls everything it can see).
@@ -1069,20 +1143,25 @@ def run_for_cred(service: str, flags: dict) -> None:
 
     # 4. Save each template's SQL to disk. Pure local writes -- nothing is
     #    sent back to AEP.
-    for t in templates:
-        path = save_template_sql(t, SQL_DIR)
-        logger.info(f"  -> {path.relative_to(SQL_DIR.parent)}")
+    if not _CLIENT:
+        for t in templates:
+            path = save_template_sql(t, SQL_DIR)
+            logger.info(f"  -> {path.relative_to(SQL_DIR.parent)}")
 
     # 5. Snapshot this run's full template list to sql/<tenant>/_snapshot.json,
     #    then rebuild the cross-tenant mega file at sql/all_queries_mega_file.md
     #    by reading every tenant's snapshot. This way one file accumulates every
     #    org you've run against (one label per tenant) instead of a per-tenant
     #    file each time.
-    snap_path = write_tenant_snapshot(
-        templates, SQL_DIR, annotate_audiences=flags.get("dd_audiences", False))
-    logger.info(f"Snapshot: {snap_path.relative_to(SQL_DIR.parent.parent)} "
-                f"({len(templates)} templates from {len(sandboxes)} sandbox(es))")
+    if not _CLIENT:
+        snap_path = write_tenant_snapshot(
+            templates, SQL_DIR, annotate_audiences=flags.get("dd_audiences", False))
+        logger.info(f"Snapshot: {snap_path.relative_to(SQL_DIR.parent.parent)} "
+                    f"({len(templates)} templates from {len(sandboxes)} sandbox(es))")
 
+    if _CLIENT:
+        export_by_sandbox(templates, sandboxes, flags)
+        return
     sql_root = SQL_DIR.parent
     md_path = write_cross_tenant_mega_markdown(sql_root)
     logger.info(f"Mega file (cross-tenant): "

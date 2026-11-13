@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-data_dictionary/journeys_and_audiences_census.py  (AEP Swiss Army Knife)
+data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py  (AEP Swiss Army Knife)
 ==================================================
 A census of the two things that drive customer contact in this org: JOURNEYS
 and AUDIENCES (the latter formerly known as segments). Two independent reports
@@ -58,10 +58,10 @@ point --creds at it.
 ------------------------------------------------------------------------------
 USAGE
 ------------------------------------------------------------------------------
-  python data_dictionary/journeys_and_audiences_census.py                       # interactive picker, then --list
-  python data_dictionary/journeys_and_audiences_census.py --creds "acme alpha" --api-key <ajo-api-key> --list
-  python data_dictionary/journeys_and_audiences_census.py --creds "acme alpha" --api-key <key> <journeyId> [...]
-  python data_dictionary/journeys_and_audiences_census.py --creds "acme alpha" --api-key <key> --sandbox dev <journeyId>
+  python data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py                       # interactive picker, then --list
+  python data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py --creds "acme alpha" --api-key <ajo-api-key> --list
+  python data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py --creds "acme alpha" --api-key <key> <journeyId> [...]
+  python data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py --creds "acme alpha" --api-key <key> --sandbox dev <journeyId>
 
 --list pages the ENTIRE journey estate (~1,300), not just the recently-modified
 default. The per-journey GETs (and the Streaming/Batch + tag enrichment) run in
@@ -78,7 +78,7 @@ A separate report over the AUDIENCE estate rather than the journey->audience
 view above: every audience in each sandbox, with its tags resolved to names.
 Used to track how far a tagging convention has actually been rolled out.
 
-  python data_dictionary/journeys_and_audiences_census.py --creds "<svc>" --audiences \
+  python data_dictionary_explorer_and_audience_tools/journeys_and_audiences_census.py --creds "<svc>" --audiences \
       --sandbox "prod,roi-prod,sk-prod,hu-prod,cz-prod" --highlight HST
 
 --sandbox takes a comma list here (or 'all-prod' to discover every production
@@ -120,7 +120,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from toolkit_internals import credential_loader  # keyring-first credential store, plaintext creds/ fallback
 # One extract_audiences() for this tool and the Data Dictionary's Journeys tab.
-from data_dictionary.lineage_sources_journeys_and_destinations import extract_audiences  # noqa: E402,F401
+from data_dictionary_explorer_and_audience_tools.lineage_sources_journeys_and_destinations import extract_audiences  # noqa: E402,F401
 
 SCRIPT_NAME    = "journeys_and_audiences_census"
 SCRIPT_VERSION = "1.2.1"

@@ -1,5 +1,5 @@
 """
-data_dictionary/audience_rule_reader.py  (AEP Swiss Army Knife)
+data_dictionary_explorer_and_audience_tools/audience_rule_reader.py  (AEP Swiss Army Knife)
 ==========================================
 Library: WHAT AN AUDIENCE RULE READS -- the fields it tests and the other
 audiences it builds on. Used by the Data Dictionary for the Audiences tab's

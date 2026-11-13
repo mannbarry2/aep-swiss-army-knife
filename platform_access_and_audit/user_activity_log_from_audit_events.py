@@ -229,6 +229,8 @@ class AuditClient:
 
     def __init__(self, token: str, conf: dict, sandbox: str):
         self.token, self.conf, self.sandbox = token, conf, sandbox
+        global _CACHE_ORG
+        _CACHE_ORG = "org-" + str(conf.get("org_id") or "unknown")[:8]
         self.requests = 0
         # Requests run on a worker thread so a hung one can be walked away
         # from; an abandoned thread finishes (or dies) on its own.
@@ -399,8 +401,12 @@ def raw_row(e: dict) -> list:
 CACHE_KEEP_FIELDS = [c for c in RAW_COLUMNS if c != "enhancedEvents"]
 
 
+_CACHE_ORG = "org-unknown"     # set by AuditClient: two clients can both have a 'prod'
+
+
 def cache_dir(sandbox: str) -> Path:
-    return SCRIPT_DIR / "output" / "aep_usage_log_cache" / sandbox  # local
+    return (SCRIPT_DIR / "output" / "_Tool caches - safe to ignore, not reports" / "aep_usage_log_cache"
+            / _CACHE_ORG / sandbox)  # local
 
 
 def load_day(sandbox: str, day: str, key: dict) -> dict | None:

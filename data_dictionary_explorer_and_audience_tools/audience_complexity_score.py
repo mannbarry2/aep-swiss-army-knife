@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-data_dictionary/audience_complexity_score.py  (AEP Swiss Army Knife)
+data_dictionary_explorer_and_audience_tools/audience_complexity_score.py  (AEP Swiss Army Knife)
 ==============================================
 A crude, first-cut COMPLEXITY SCORE (0-100) for an AEP audience, from its PQL
 definition and the fields the audience API returns alongside it. Beta: the
@@ -35,7 +35,7 @@ policy, a negated event step ("never bought"), and Adobe's own performance
 warning having been overridden at save time.
 
 Usage (pure functions, no network):
-    from data_dictionary.audience_complexity_score import score_audience
+    from data_dictionary_explorer_and_audience_tools.audience_complexity_score import score_audience
     result = score_audience(audience_payload, pql_tree, base_populations)
     result["score"], result["rag"], result["why"], result["features"]
 

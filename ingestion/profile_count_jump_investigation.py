@@ -49,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from toolkit_internals import credential_loader
 from platform_access_and_audit import user_activity_log_from_audit_events as ul
 import data_dictionary_v3 as dd
-from data_dictionary import profile_snapshot_export_tables_inventory as st
+from data_dictionary_explorer_and_audience_tools import profile_snapshot_export_tables_inventory as st
 from platform_access_and_audit import who_loaded_data_into_datasets_investigation as ah
 
 SCRIPT_NAME = "profile_count_jump_investigation"

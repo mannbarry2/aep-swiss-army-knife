@@ -8,7 +8,7 @@ from pathlib import Path
 from openpyxl import Workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # the repo root
-from data_dictionary import data_dictionary_explorer_html_builder as ex  # noqa: E402
+from data_dictionary_explorer_and_audience_tools import data_dictionary_explorer_html_builder as ex  # noqa: E402
 
 results = []
 

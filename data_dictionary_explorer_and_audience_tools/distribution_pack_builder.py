@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-data_dictionary/distribution_pack_builder.py  (AEP Swiss Army Knife)
+data_dictionary_explorer_and_audience_tools/distribution_pack_builder.py  (AEP Swiss Army Knife)
 =============================================
 Builds the Data Dictionary DISTRIBUTION PACK: one zip someone can unzip into a
 folder and use straight away -- no Adobe access, no install, no internet. For
@@ -11,9 +11,9 @@ in the zip's name, the folder's name, every file's name and on every page.
 Reads only the Data Dictionary's own output; makes no Adobe calls.
 
 Usage:
-    python data_dictionary/distribution_pack_builder.py
-    python data_dictionary/distribution_pack_builder.py --markets=prod:UK,roi-prod:ROI,hu-prod:HU
-    python data_dictionary/distribution_pack_builder.py --client=<client>   # that client's folders
+    python data_dictionary_explorer_and_audience_tools/distribution_pack_builder.py
+    python data_dictionary_explorer_and_audience_tools/distribution_pack_builder.py --markets=prod:UK,roi-prod:ROI,hu-prod:HU
+    python data_dictionary_explorer_and_audience_tools/distribution_pack_builder.py --client=<client>   # that client's folders
 Each market is <sandbox>:<name people know it by>. The newest workbook for each
 in AEP_OUTPUT_DIR/data_dictionary (else output/data_dictionary) is used; every
 workbook must be the same Data Dictionary version. The zip is written to
@@ -35,7 +35,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-from data_dictionary import data_dictionary_explorer_html_builder as explorer  # noqa: E402
+from data_dictionary_explorer_and_audience_tools import data_dictionary_explorer_html_builder as explorer  # noqa: E402
 from toolkit_internals import output_paths  # noqa: E402
 
 SCRIPT_NAME = "distribution_pack_builder"
@@ -50,7 +50,9 @@ def opt(name, default=None):
 
 
 def newest_workbook(folder: Path, sandbox: str) -> Path | None:
-    return max(folder.glob(f"Data Dictionary - {sandbox} - *.xlsx"), key=lambda p: p.stat().st_mtime, default=None)
+    old = list(folder.glob(f"Data Dictionary - {sandbox} - *.xlsx"))
+    new = [p for _, p in output_paths.newest_dictionary(sandbox)]      # one folder per sandbox (2026-11-13)
+    return max(old + new, key=lambda p: p.stat().st_mtime, default=None)
 
 
 def read_me(version: str, built: str, markets: list[dict]) -> str:
@@ -131,7 +133,8 @@ def main():
         for m in markets:
             stem = m["path"].stem
             date = stem.rsplit(" - ", 1)[-1]
-            pql = pql_dir / f"audiences_pql_{m['sandbox']}_{date.replace('-', '')}.jsonl"
+            pql = (output_paths.pql_for_workbook(m["path"], m["sandbox"])
+                   or pql_dir / f"audiences_pql_{m['sandbox']}_{date.replace('-', '')}.jsonl")
             model = explorer.build_model(explorer.read_workbook(m["path"]), explorer.read_pql(pql), m["path"].name, m["name"])
             models.append((m, model, date))
         versions = {model["meta"]["version"] for _, model, _ in models}

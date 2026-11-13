@@ -1,5 +1,5 @@
 """
-data_dictionary/lineage_sources_journeys_and_destinations.py  (AEP Swiss Army Knife)
+data_dictionary_explorer_and_audience_tools/lineage_sources_journeys_and_destinations.py  (AEP Swiss Army Knife)
 =============================================================
 Library: WHERE DATA COMES FROM AND WHERE AUDIENCES GO -- the two ends of the
 lineage the schemas and fields sit between. Used by the Data Dictionary for its

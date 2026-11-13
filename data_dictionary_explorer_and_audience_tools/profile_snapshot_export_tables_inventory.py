@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-data_dictionary/profile_snapshot_export_tables_inventory.py
+data_dictionary_explorer_and_audience_tools/profile_snapshot_export_tables_inventory.py
 ==================
 Inventory every Profile / Segment SNAPSHOT EXPORT table across the org -- every
 sandbox the credential can see -- with the merge policy each one belongs to and
@@ -31,9 +31,9 @@ Read-only: it never creates, edits or deletes anything in AEP. Standard library
 only, plus the repo's credential_loader for the keyring vault and openpyxl for the XLSX.
 
 Usage:
-    python data_dictionary/profile_snapshot_export_tables_inventory.py                       # interactive cred menu, all sandboxes
-    python data_dictionary/profile_snapshot_export_tables_inventory.py aep-prod              # pick the service by name
-    python data_dictionary/profile_snapshot_export_tables_inventory.py aep-prod --sandbox=prod,dev   # only these sandboxes
+    python data_dictionary_explorer_and_audience_tools/profile_snapshot_export_tables_inventory.py                       # interactive cred menu, all sandboxes
+    python data_dictionary_explorer_and_audience_tools/profile_snapshot_export_tables_inventory.py aep-prod              # pick the service by name
+    python data_dictionary_explorer_and_audience_tools/profile_snapshot_export_tables_inventory.py aep-prod --sandbox=prod,dev   # only these sandboxes
 """
 
 from __future__ import annotations
@@ -649,7 +649,7 @@ def add_sheets(wb, rows: list[dict], unreadable: list[tuple[str, str]],
     confidential banner, title + italic note, header-blue filter row, frozen
     panes, fixed column widths and uniform two-line rows.
 
-    This is the fold-in point: data_dictionary/profile_snapshot_export_tables_inventory.py calls it for its own workbook
+    This is the fold-in point: data_dictionary_explorer_and_audience_tools/profile_snapshot_export_tables_inventory.py calls it for its own workbook
     and data_dictionary_v3.py calls it to put the same tabs in the dictionary.
     `summary_ws` reuses an existing sheet (a new workbook's first one) for the
     per-sandbox summary; otherwise a sheet named `summary_name` is created.
