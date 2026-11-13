@@ -340,10 +340,17 @@ def render_html(model: dict) -> str:
                 .replace("/*{{DATA}}*/", data))
 
 
-def archive_previous(folder: Path, sandbox: str, archive: Path) -> None:
+def archive_previous(folder: Path, sandbox: str, archive: Path,
+                     title: str = "", keep: Path | None = None) -> None:
     """Older Explorer pages for this sandbox go to the archive, so the folder
     holds only the newest. A page open in a browser still moves on Windows."""
-    for old in folder.glob(f"Data Dictionary Explorer - {sandbox} - *.html"):
+    # The sandbox's name ('roi-prod') or its full title ('Acme ROI Prod'): pages
+    # are named by title since 2026-11-13, and either must leave the folder.
+    labels = {sandbox, *([title] if title else [])}
+    olds = {o for lab in labels for o in folder.glob(f"Data Dictionary Explorer - {lab} - *.html")}
+    for old in sorted(olds):
+        if keep and old.resolve() == keep.resolve():
+            continue
         archive.mkdir(parents=True, exist_ok=True)
         dest, i = archive / old.name, 2
         while dest.exists():
@@ -387,7 +394,8 @@ def main():
     out = Path(opt("out")) if opt("out") else out_dir / wb_path.name.replace(
         "Data Dictionary - ", "Data Dictionary Explorer - ", 1).replace(".xlsx", ".html")
     if not opt("out"):
-        archive_previous(out_dir, sandbox, v2["archive"] if v2 else base / "archive")
+        archive_previous(out_dir, opt("sandbox") or sandbox, v2["archive"] if v2 else base / "archive",
+                         title=m.group(1) if m else "", keep=out)
     out.parent.mkdir(parents=True, exist_ok=True)
 
     print(f"{SCRIPT_NAME} v{SCRIPT_VERSION} ({SCRIPT_DATE})  by {SCRIPT_AUTHOR}")

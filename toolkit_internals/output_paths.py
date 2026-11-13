@@ -147,6 +147,28 @@ def _norm(s: str) -> str:
     return " ".join(s.lower().replace("-", " ").replace("_", " ").split())
 
 
+TITLES_FILE = REPO_ROOT / "output" / "_Tool caches - safe to ignore, not reports" / "sandbox_titles.json"
+
+
+def remember_title(org_id: str, sandbox: str, title: str) -> None:
+    """Note what a sandbox's folder is called, so a tool asked for 'uitest' can
+    find 'Acme Access All Areas (UI Test)'. Run-to-run state: repo output only."""
+    try:
+        data = json.loads(TITLES_FILE.read_text(encoding="utf-8")) if TITLES_FILE.exists() else {}
+        data.setdefault(org_id, {})[sandbox] = title
+        TITLES_FILE.parent.mkdir(parents=True, exist_ok=True)
+        TITLES_FILE.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+
+
+def _remembered(org_id: str, sandbox: str) -> str:
+    try:
+        return json.loads(TITLES_FILE.read_text(encoding="utf-8")).get(org_id, {}).get(sandbox, "")
+    except (OSError, ValueError):
+        return ""
+
+
 def newest_dictionary(sandbox: str, client: str = "", config_file: Path = CONFIG_FILE) -> list[tuple[str, Path]]:
     """[(client, workbook)] -- the newest Data Dictionary per client for a
     sandbox given by its name ('prod') or its full title ('Acme UK Prod').
@@ -157,7 +179,8 @@ def newest_dictionary(sandbox: str, client: str = "", config_file: Path = CONFIG
         if client and name != client:
             continue
         org = ((clients(config_file).get(name) or {}).get("org_ids") or [""])[0]
-        want = {_norm(sandbox), _norm(sandbox_title(org, sandbox, "", config_file)) if name else ""}
+        want = {_norm(sandbox), _norm(sandbox_title(org, sandbox, "", config_file)) if name else "",
+                _norm(_remembered(org, sandbox)) if name else ""} - {""}
         for p in folder.glob("Data Dictionary - * - ????-??-??*.xlsx"):
             label = p.stem[len("Data Dictionary - "):].rsplit(" - ", 1)[0]
             if _norm(label) in want:

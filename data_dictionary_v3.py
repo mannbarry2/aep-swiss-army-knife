@@ -457,6 +457,8 @@ def _use_sandbox_folders(org_id: str, chosen: list) -> None:
     titles = [output_paths.sandbox_title(org_id, sb.get("name", ""), sb.get("title", ""))
               for sb in chosen]
     SANDBOX_TITLES = {sb.get("name", ""): t for sb, t in zip(chosen, titles)}
+    for n, t in SANDBOX_TITLES.items():
+        output_paths.remember_title(org_id, n, t)
     title = " + ".join(titles) if len(titles) <= 2 else f"{len(titles)} sandboxes"
     RUN_TITLE = title
     d = output_paths.sandbox_folders(org_id, title)
