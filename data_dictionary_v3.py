@@ -1776,8 +1776,17 @@ def _mask_pii(s, fpath):
     return s
 
 
+TOP_VALUES_COLUMN = "Top values (share of records sampled)"
+
+
+def share_text(count: int, sampled: int) -> str:
+    """'23%', or '<1%' for a value too rare to round to 1%."""
+    pct = 100 * count / max(sampled, 1)
+    return "<1%" if 0 < pct < 1 else f"{round(pct)}%"
+
+
 def build_data_dict(rows, fields, top_n=10):
-    """{field_path: {"coverage": int_pct, "top": "value(count) | ..."}}.
+    """{field_path: {"coverage": int_pct, "top": "value 23% | value 17% | ..."}}.
     Coverage = % of sampled rows where the field is populated. Sampled values
     pass through _mask_pii first, so emails and identifier fields are starred."""
     from collections import Counter
@@ -1796,7 +1805,9 @@ def build_data_dict(rows, fields, top_n=10):
                     counter[_mask_pii(_fmt_val(v), fpath)] += 1
         out[fpath] = {
             "coverage": round(100 * present / n),
-            "top": " | ".join(f"{val}({cnt})"
+            # v3.4.28: each value's share of the records sampled, which a reader
+            # outside AEP can take in at a glance ('ACME 23%'), not a raw count.
+            "top": " | ".join(f"{val} {share_text(cnt, n)}"
                                for val, cnt in counter.most_common(top_n)),
         }
     return out
@@ -2766,7 +2777,7 @@ CONFIDENTIAL = "STRICTLY CONFIDENTIAL"
 FIELD_INDEX_COLUMNS = ["Field (dot notation)", "Data Type", "Friendly Name",
                        "Friendly Path", "Description", "Identity", "Schema",
                        "SQL table names", "Tab", "Coverage %",
-                       "Top values (count)"]
+                       TOP_VALUES_COLUMN]
 
 
 
@@ -4579,7 +4590,7 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
 
         cols = list(SCHEMA_FIELD_COLUMNS)
         if dd:
-            cols += ["Coverage %", "Top values (count)"]
+            cols += ["Coverage %", TOP_VALUES_COLUMN]
         hist_at = len(cols) + 1
         if hist:
             cols += hist_cols

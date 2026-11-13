@@ -230,7 +230,7 @@ def build_model(wbk: dict, pql: dict, workbook_name: str, label: str = "") -> di
         f["on"].append({
             "s": s, "ident": r.get("Identity"), "req": _yes(tab_row.get("Required")),
             "rel": tab_row.get("Relationship → target"),
-            "cov": _num(r.get("Coverage %")), "top": r.get("Top values (count)"),
+            "cov": _num(r.get("Coverage %")), "top": r.get("Top values (share of records sampled)") or r.get("Top values (count)"),
             "months": _num(r.get("Have we got it? (months)")), "hdet": r.get("History detail"),
             "pdays": _num(r.get("In Profile now (days)")), "pdet": r.get("Profile detail"),
             "hist": [h.get(m) for m in months] if h else [],
@@ -966,12 +966,17 @@ function retentionList() {
   return `${short.length ? `<p><b>Shorter than 90 days:</b></p><ul class="list-plain">${short.map(li).join("")}</ul>` : ""}
     ${rest.length ? `<details><summary>${short.length ? "The other " : ""}${plural(rest.length, "dataset")} keep ${common}</summary><ul class="list-plain">${rest.map(li).join("")}</ul></details>` : ""}`;
 }
-// The workbook's 'Top values (count)': "value(count) | value(count) | ..."; `limit` keeps the first few.
+// The workbook's top values: "value 23% | value <1% | ..." (v3.4.28), or the older
+// "value(count) | ..."; `limit` keeps the first few.
 function topValues(s, limit) {
   if (!s) return "";
-  const vals = String(s).split(" | ").map(v => { const m = /^(.*)\((\d+)\)$/.exec(v.trim()); return m ? [m[1], m[2]] : [v.trim(), ""]; });
+  const vals = String(s).split(" | ").map(v => {
+    v = v.trim();
+    let m = /^(.*) (<1|\d+)%$/.exec(v); if (m) return [m[1], m[2] + "%", "of the records sampled"];
+    m = /^(.*)\((\d+)\)$/.exec(v); if (m) return [m[1], "×" + fmt(+m[2], 0), "of the records read"];
+    return [v, "", ""]; });
   const shown = limit ? vals.slice(0, limit) : vals;
-  return `<div class="vals${limit ? " mini" : ""}">${shown.map(([v, n]) => `<span title="${h(v)}${n ? ` – ${n} of the records read` : ""}">${h(v === "" ? "(blank)" : v)}${n ? `<b>×${fmt(+n, 0)}</b>` : ""}</span>`).join("")}${limit && vals.length > limit ? `<em>+${vals.length - limit}</em>` : ""}</div>`;
+  return `<div class="vals${limit ? " mini" : ""}">${shown.map(([v, n, what]) => `<span title="${h(v)}${n ? ` – ${h(n)} ${what}` : ""}">${h(v === "" ? "(blank)" : v)}${n ? `<b>${h(n)}</b>` : ""}</span>`).join("")}${limit && vals.length > limit ? `<em>+${vals.length - limit}</em>` : ""}</div>`;
 }
 
 function pageField(i) {
