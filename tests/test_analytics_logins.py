@@ -61,5 +61,17 @@ check("other products named in what to do", "they also have Adobe Experience Pla
 check("no rights left: delete the Analytics user only", cull["fred@acme.example"][2].startswith("Delete their Analytics user"), cull["fred@acme.example"][2])
 check("never 'remove from the Admin Console'", not any("Admin Console" in r[2] for r in cull.values()))
 check("cull Yes rows first", list(cull.values())[0][0] == "Yes")
+
+# Shared / non-person logins are not allowed, even when used (v0.3.1)
+for e, n, want in [("05_01_engineers@acme.example", "ACME ESS", True), ("acme_seo@agency.example", "Agency SEO", True),
+                   ("test.kev@acme.example", "Kev Test", True), ("jo.bloggs@acme.example", "Web Analytics Team", True),
+                   ("help@omniture.com", "Adobe Support", True), ("x+acme@adobetest.com", "X Acme", True),
+                   ("james.brown44@acme.example", "james brown44", False), ("jo.m.bloggs@acme.example", "Jo Bloggs", False)]:
+    check(f"shared login? {e}", al.is_shared_login(e, n) is want)
+aa2 = [{"login": "team_login@acme.example", "email": "team_login@acme.example", "fullName": "Acme Team"}]
+ev2 = [{"login": "team_login@acme.example", "dateCreated": iso(3)}]
+r2 = al.cull_rows(ev2, aa2, [], groups, now)[0]
+check("a shared login in use is still culled", r2[0] == "Yes" and r2[1].startswith("Shared or non-person login") and "used 1 time" in r2[1], r2[:3])
+check("…with own logins first", r2[2].startswith("Shared login in use"), r2[2])
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

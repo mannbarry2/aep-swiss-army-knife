@@ -64,7 +64,7 @@ from platform_access_and_audit.external_access_entitlement_and_usage_audit impor
     install_readonly_guard)
 
 SCRIPT_NAME = "analytics_logins_last_30_and_90_days.py"
-SCRIPT_VERSION = "0.3.0"
+SCRIPT_VERSION = "0.3.1"
 SCRIPT_DATE = "2026-11-23"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
@@ -88,6 +88,19 @@ class AccessDenied(Exception):
 # each person Cull Yes / No / Check with a plain reason.
 ANALYTICS_PRODUCT = re.compile(r"\banalytics\b", re.I)
 NOT_ANALYTICS = re.compile(r"customer journey analytics|\bcja\b", re.I)
+
+
+# Shared / non-person logins (not allowed). Judged on the email's local part and the
+# display name. Numbers alone don't count: "james.brown44" is a person.
+_SHARED_LOCAL = re.compile(r"^\d|_|\+|^test\.|\.test$", re.I)
+_SHARED_NAME = re.compile(r"\b(team|test ?user\d*|test|support|developer|domain)\b|_", re.I)
+_SHARED_DOMAIN = re.compile(r"@(adobetest\.com|omniture\.com)$", re.I)
+
+
+def is_shared_login(email: str, name: str = "") -> bool:
+    local = (email or "").split("@")[0]
+    return bool(_SHARED_LOCAL.search(local) or _SHARED_NAME.search(name or "")
+                or _SHARED_DOMAIN.search(email or ""))
 
 
 def analytics_profiles(groups: list[dict]) -> set[str]:
@@ -146,8 +159,15 @@ def cull_rows(events: list[dict], aa_users: list[dict], ims_users: list[dict],
         disabled = bool(aa.get("disabled"))
         active = bool(iu) and str(iu.get("status", "active")).lower() == "active"
         tech = "techacct" in k or "techacct" in email
+        name = aa.get("fullName") or " ".join(x for x in (aa.get("firstName"), aa.get("lastName")) if x) \
+            or " ".join(x for x in ((iu or {}).get("firstname"), (iu or {}).get("lastname")) if x)
         if tech:
             cull, why = "Check", "API (technical) account – check with its owner"
+        elif is_shared_login(email or k, name):
+            # Shared and non-person logins are not allowed (Barry 2026-11-23): they go
+            # even when they are in use.
+            cull, why = "Yes", ("Shared or non-person login – not allowed"
+                                + (f" (used {n} time{'s' if n != 1 else ''} in {days} days)" if n else ""))
         elif n:
             cull, why = "No", f"Logged in {n} time{'s' if n != 1 else ''} in the last {days} days"
         elif disabled:
@@ -162,8 +182,6 @@ def cull_rows(events: list[dict], aa_users: list[dict], ims_users: list[dict],
             cull, why = "Yes", f"Has Analytics rights but has never been set up in Analytics; no login in {days} days"
         else:
             cull, why = "Yes", f"No login in {days} days"
-        name = aa.get("fullName") or " ".join(x for x in (aa.get("firstName"), aa.get("lastName")) if x) \
-            or " ".join(x for x in ((iu or {}).get("firstname"), (iu or {}).get("lastname")) if x)
         # Only Adobe Analytics is ever taken away. The Adobe account stays: the
         # person may still need Workfront, AEP or anything else (Barry 2026-11-23).
         products = sorted({product_of[g] for g in other if product_of.get(g)})
@@ -173,6 +191,9 @@ def cull_rows(events: list[dict], aa_users: list[dict], ims_users: list[dict],
             todo = "Nothing – keep."
         elif cull == "Check":
             todo = "Ask the account's owner before changing anything."
+        elif why.startswith("Shared") and n:
+            todo = ("Shared login in use: give each person who uses it their own login first, "
+                    "then remove its Analytics access and delete the Analytics user.")
         elif held:
             todo = (f"Remove from the Analytics product profile{'s' if len(held) > 1 else ''} only: "
                     f"{', '.join(held)}." + (" Then delete their Analytics user." if v["aa"] else "") + keep)
