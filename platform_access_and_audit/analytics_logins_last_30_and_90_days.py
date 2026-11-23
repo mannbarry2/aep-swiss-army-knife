@@ -63,7 +63,7 @@ from platform_access_and_audit.external_access_entitlement_and_usage_audit impor
     install_readonly_guard)
 
 SCRIPT_NAME = "analytics_logins_last_30_and_90_days.py"
-SCRIPT_VERSION = "0.1.0"
+SCRIPT_VERSION = "0.1.1"
 SCRIPT_DATE = "2026-11-23"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
@@ -146,7 +146,8 @@ def when(s: str | None) -> datetime | None:
         return None
 
 
-def build_rows(events: list[dict], roster: list[dict] | None, now: datetime) -> list[list]:
+def build_rows(events: list[dict], roster: list[dict] | None, now: datetime,
+               days: int = MAX_DAYS) -> list[list]:
     cut30 = now - timedelta(days=30)
     per = defaultdict(lambda: {"n30": 0, "n90": 0, "last": None})
     for e in events:
@@ -176,7 +177,7 @@ def build_rows(events: list[dict], roster: list[dict] | None, now: datetime) -> 
                      last.replace(tzinfo=None) if last else None,
                      (now - last).days if last else None,
                      ("Yes" if u.get("disabled") else "No") if u else "",
-                     "Logged in" if p["n30"] else ("Not in 30 days" if p["n90"] else "No login in 90 days")])
+                     "Logged in" if p["n30"] else ("Not in 30 days" if p["n90"] else f"No login in {days} days")])
     rows.sort(key=lambda r: (-r[4], -r[3], r[1]))
     return rows
 
@@ -244,17 +245,20 @@ def main() -> int:
         roster_note = f"Could not list Analytics users ({e}); only people who logged in are shown."
         print("  " + roster_note)
 
-    rows = build_rows(events, roster, now)
+    rows = build_rows(events, roster, now, days)
     n30 = sum(1 for r in rows if r[3])
     n90 = sum(1 for r in rows if r[4])
     never = sum(1 for r in rows if not r[4])
+    short = days <= 30            # a 30-day window: a second count would repeat the first
+    if short:
+        rows = [r[:4] + r[5:] for r in rows]
     book = Book(title=f"Adobe Analytics logins – {label}",
                 subtitle=f"Successful logins to Adobe Analytics, {start:%Y-%m-%d} to {now:%Y-%m-%d} (UTC)",
                 generator=f"{SCRIPT_NAME} v{SCRIPT_VERSION}")
     facts = [("Analytics company", company.get("companyName") or ""),
              ("Window", f"last {days} days, to {now:%Y-%m-%d %H:%M} UTC"),
              ("Logins counted", f"{len(events):,}"),
-             ("People who logged in, last 30 days", f"{n30:,}"),
+             *([] if short else [("People who logged in, last 30 days", f"{n30:,}")]),
              (f"People who logged in, last {days} days", f"{n90:,}"),
              (f"People with access and no login in {days} days",
               f"{never:,}" if roster is not None else "unknown – users could not be listed"),
@@ -266,14 +270,17 @@ def main() -> int:
         facts.append(("Note", roster_note))
     book.sheet("Summary", cols=["", ""], rows=[], facts=facts, widths=[44, 90])
     book.sheet("Logins",
-               cols=["Name", "Login", "Email", "Logins, last 30 days", f"Logins, last {days} days",
-                     "Last login (UTC)", "Days since last login", "Disabled in Analytics", "Status"],
-               rows=rows, widths=[28, 36, 36, 14, 14, 18, 12, 12, 22],
-               number_formats={4: "#,##0", 5: "#,##0", 6: "yyyy-mm-dd hh:mm", 7: "#,##0"},
+               cols=["Name", "Login", "Email"] + ([] if short else ["Logins, last 30 days"])
+                    + [f"Logins, last {days} days", "Last login (UTC)", "Days since last login",
+                       "Disabled in Analytics", "Status"],
+               rows=rows, widths=[28, 36, 36] + ([] if short else [14]) + [14, 18, 12, 12, 22],
+               number_formats=({4: "#,##0", 5: "yyyy-mm-dd hh:mm", 6: "#,##0"} if short else
+                               {4: "#,##0", 5: "#,##0", 6: "yyyy-mm-dd hh:mm", 7: "#,##0"}),
                note="One row per person. Sorted by most logins first.")
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    path = book.save(OUTPUT_DIR / f"Adobe Analytics logins - {label} - {now:%Y-%m-%d}.xlsx")
-    print(f"\n{n30} people logged in in the last 30 days, {n90} in the last {days} days"
+    path = book.save(OUTPUT_DIR / f"Adobe Analytics logins - last {days} days - {label} - {now:%Y-%m-%d}.xlsx")
+    print((f"\n{n90} people logged in in the last {days} days" if short else
+           f"\n{n30} people logged in in the last 30 days, {n90} in the last {days} days")
           + (f"; {never} with access have not logged in" if roster is not None else "")
           + f".\nwritten: {path}")
     return 0
