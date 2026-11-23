@@ -616,12 +616,12 @@ const isRecord = s => D.schemas[s].beh ? D.schemas[s].beh === "Record" : kindOf(
 /* v0.6.0: fields with a fixed list of allowed values (an XDM enum). Early on these were
    used to keep bad data out; a value not on the list makes Adobe reject the record. */
 const fieldEnum = f => (f.on.find(o => o.enum) || {}).enum || "";
-const ENUM_TIP = "Fixed list of allowed values: a value not on the list is rejected when data is loaded";
+const ENUM_TIP = "Only certain values are allowed: anything else is turned away when the data arrives";
 const enumBadge = f => fieldEnum(f) ? `<span class="badge AMBER" title="${h(ENUM_TIP)}">Fixed list</span>` : "";
-const coverWords = (cov, rows) => {
+const coverWords = cov => {
   if (num(cov) === null) return "";
-  if (cov > 0) return `In a sample of records it was filled in for <b>${fmt(cov, 0)}%</b> of them.`;
-  return `None of the records sampled had it${num(rows) > 1000 ? ` – but only a sample is read (up to 1,000 of ${fmt(rows, 0)} records), so it may be on a few records not sampled, or be new and not loaded yet` : " – it may be new and not loaded yet"}.`;
+  if (cov > 0) return `It is filled in about <b>${fmt(cov, 0)}%</b> of the time.`;
+  return "We didn't find it filled in. It may be new and not loaded yet, or only filled in now and then.";
 };
 const fieldLabel = f => f.name || f.path.split(".").pop().replace("[]", "");
 const profileWord = p => p ? '<span class="badge b-in">In Profile</span>' : '<span class="badge b-out">Not in Profile</span>';
@@ -1013,10 +1013,11 @@ function topValues(s, limit) {
 }
 
 function recordPanel(o, s) {
+  const thing = kindOf(s.kind) === "profile" ? "customers" : "items";
   return `<div class="grid g3">
-    <div><div class="sub">Filled in (sample of records)</div><div class="big">${num(o.cov) === null ? "–" : fmt(o.cov, 0) + "%"}</div>${num(o.cov) === 0 ? `<div class="sub">${coverWords(0, s.rows)}</div>` : ""}${o.top ? `<div class="sub" style="margin-top:6px">Most common values (personal data masked):</div>${topValues(o.top)}` : ""}</div>
-    <div><div class="sub">Records held</div><div class="big">${num(s.rows) === null ? "–" : fmt(s.rows, 0)}</div><div class="sub">Record data: one row per ${kindOf(s.kind) === "profile" ? "customer" : "item"}, kept up to date in place. No dates, so no month-by-month history.</div></div>
-    <div><div class="sub">Can audiences use it?</div><div class="big">${s.profile ? "Yes" : "No"}</div><div class="sub">${s.profile ? "Its data is in Profile." : "Not in Profile – it is for SQL and reporting."}</div></div>
+    <div><div class="sub">How often it is filled in</div><div class="big">${num(o.cov) === null ? "–" : fmt(o.cov, 0) + "%"}</div>${num(o.cov) === 0 ? `<div class="sub">${coverWords(0)}</div>` : ""}${o.top ? `<div class="sub" style="margin-top:6px">Most common values (personal data hidden):</div>${topValues(o.top)}` : ""}</div>
+    <div><div class="sub">How many ${thing}</div><div class="big">${num(s.rows) === null ? "–" : fmt(s.rows, 0)}</div><div class="sub">A list that is kept up to date, so there is no history by month.</div></div>
+    <div><div class="sub">Can audiences use it?</div><div class="big">${s.profile ? "Yes" : "No"}</div><div class="sub">${s.profile ? "Audiences can be built from it." : "It is used for reports, not audiences."}</div></div>
   </div>`;
 }
 function pageField(i) {
@@ -1033,8 +1034,8 @@ function pageField(i) {
   say.push(`It holds ${h(typeWords(f.type))}${f.on.length > 1 ? ` and appears in ${plural(f.on.length, "schema")}` : ` in the <a href="${href.s(f.on[0].s)}">${h(D.schemas[f.on[0].s].name)}</a> schema`}.`);
   const allRec = f.on.every(o => isRecord(o.s));
   if (allRec) {
-    say.push(`It is <b>record data</b>: each row is the current version of one thing (a ${kindOf(D.schemas[f.on[0].s].kind) === "profile" ? "customer" : "product, store or other item"}), with no dates, so there is no history by month.`);
-    if (cov >= 0) say.push(coverWords(cov, Math.max(...f.on.map(o => num(D.schemas[o.s].rows) || 0))));
+    say.push(`It is part of a <b>list of ${kindOf(D.schemas[f.on[0].s].kind) === "profile" ? "customers" : "things, such as products or stores"}</b>. The list is kept up to date, so there are no dates and no history by month.`);
+    if (cov >= 0) say.push(coverWords(cov));
   } else {
     if (cov >= 0) say.push(`In a recent sample it was filled in for <b>${fmt(cov, 0)}%</b> of records${f.on.length > 1 ? " (best schema)" : ""}.`);
     if (best > 0) say.push(`We hold about <b>${fmt(best)} months</b> of it.`);
@@ -1047,7 +1048,7 @@ function pageField(i) {
     <div class="copyrow" style="max-width:760px"><pre class="code">${h(f.path)}</pre>${copyBtn(f.path)}</div>
     ${f.desc ? `<p class="say">${h(f.desc)}</p>` : ""}
     <p class="say">${say.join(" ")}</p>
-    ${fieldEnum(f) ? `<div class="panel" style="border-left:4px solid #C55A11;margin:10px 0"><b>Fixed list of allowed values.</b> This field only accepts the values listed in its schema; a record with any other value is <b>rejected when it is loaded</b>. If new values are coming, the list must be updated first.<div class="sub" style="margin-top:6px">${h(fieldEnum(f).replace(/^Yes – o/, "O"))}</div></div>` : ""}
+    ${fieldEnum(f) ? `<div class="panel" style="border-left:4px solid #C55A11;margin:10px 0"><b>Only certain values are allowed.</b> This field accepts only the values below. Anything else is <b>turned away when the data arrives</b>, so it goes missing. If a new value is needed, the list has to be updated first.<div class="sub" style="margin-top:6px">${h(fieldEnum(f).replace(/^Yes – o/, "O"))}</div></div>` : ""}
     ${ident || rel ? `<p>${ident ? `<span class="badge b-profile">Identity: ${h(ident)}</span>` : ""}${rel ? `<span class="badge b-other">Links to ${h(rel)}</span>` : ""}</p>` : ""}
     <h2>Lineage</h2>
     ${lineage([
@@ -1061,7 +1062,7 @@ function pageField(i) {
     ${rows.map(({o, s}) => `<div class="panel" style="margin-bottom:12px">
       <h3 style="margin-top:0"><a href="${href.s(o.s)}">${h(s.name)}</a> <span class="badge b-${kindOf(s.kind)}">${kindWord(s.kind)}</span>${profileWord(s.profile)}${o.req ? '<span class="badge b-out">Required</span>' : ""}</h3>
       ${isRecord(o.s) ? recordPanel(o, s) : `<div class="grid g3">
-        <div><div class="sub">Filled in (recent sample)</div><div class="big">${num(o.cov) === null ? "–" : fmt(o.cov, 0) + "%"}</div>${o.top ? `<div class="sub" style="margin-top:6px">Most common values (personal data masked):</div>${topValues(o.top)}` : ""}</div>
+        <div><div class="sub">How often it is filled in (lately)</div><div class="big">${num(o.cov) === null ? "–" : fmt(o.cov, 0) + "%"}</div>${o.top ? `<div class="sub" style="margin-top:6px">Most common values (personal data hidden):</div>${topValues(o.top)}` : ""}</div>
         <div><div class="sub">Have we got it? (months of data)</div><div class="big">${num(o.months) === null ? "?" : fmt(o.months)} <small>months</small></div><div class="sub">${h(o.hdet || "")}</div></div>
         <div><div class="sub">In Profile now</div><div class="big">${num(o.pdays) === null ? (o.pdays ? h(o.pdays) : "–") : fmt(o.pdays, 0)} <small>days</small></div><div class="sub">${h(o.pdet || "")}</div></div>
       </div>
@@ -1159,7 +1160,7 @@ function pageSchema(i) {
       {title: "Fields audiences read", items: used.map(f => N("f", f)), more: "#s-fields", empty: "No audience reads any of its fields."},
       {title: "Audiences", items: aud.map(a => N("a", a)), more: "#s-aud", empty: "None."}])}
     <h2 id="s-fields">All ${plural(s.f.length, "field")}</h2>
-    ${(n => n ? `<p class="say"><span class="badge AMBER">Fixed list</span> ${plural(n, "field")} only accept${n === 1 ? "s" : ""} values from a fixed list; anything else is rejected when it is loaded. Type “fixed list” in the filter to see them.</p>` : "")(s.f.filter(x => D.fields[x].on.some(o => o.s === i && o.enum)).length)}
+    ${(n => n ? `<p class="say"><span class="badge AMBER">Fixed list</span> ${plural(n, "field")} accept${n === 1 ? "s" : ""} only certain values; anything else is turned away when the data arrives. Type “fixed list” in the filter to see them.</p>` : "")(s.f.filter(x => D.fields[x].on.some(o => o.s === i && o.enum)).length)}
     <div class="tools"><input type="search" placeholder="Filter these fields…" data-filter="t-sf"><span class="count" id="t-sf-count"></span></div>
     ${table("t-sf", fieldCols(i), s.f.map(f => D.fields[f]))}
     <h2 id="s-ds">Datasets</h2>${table("t-sds", dsCols(), s.ds.map(d => D.datasets[d]), {sort: 4, dir: -1})}
@@ -1386,7 +1387,7 @@ function pageSource(i) {
 function pageSearch(q) {
   const res = search(q, 400);
   const groups = ["f", "s", "d", "a", "j", "x", "r"].map(t => [t, res.filter(e => e.t === t)]).filter(g => g[1].length);
-  return `<h1>Results for “${h(q)}”</h1><p class="lede">${res.length ? plural(res.length, "match", "matches") : "Nothing matches. Try part of a word, a friendly name such as “email” or “store”, or a value such as a store or brand name. Values come from a sample of records, so a rare value may not be listed."}</p>
+  return `<h1>Results for “${h(q)}”</h1><p class="lede">${res.length ? plural(res.length, "match", "matches") : "Nothing matches. Try part of a word, a friendly name such as “email” or “store”, or a value such as a store or brand name. We only look at part of the data, so a rare value may not show up."}</p>
     ${groups.map(([t, xs]) => `<h2>${TYPE_LABEL[t]}s <span class="count">${xs.length}</span></h2><div class="panel" style="padding:6px 14px">${xs.slice(0, 100).map(e => `<div style="padding:5px 0;border-bottom:1px solid var(--line)"><a href="${href[e.t](e.i)}">${h(e.title)}</a> <span class="sub">${h(e.sub)}</span>${hitLine(e)}</div>`).join("")}${xs.length > 100 ? `<div class="hint">…and ${xs.length - 100} more; add another word to narrow it down.</div>` : ""}</div>`).join("")}`;
 }
 function pageHelp() {
@@ -1402,7 +1403,7 @@ function pageHelp() {
     <p><b>Filled in</b>: out of a recent sample of records, the share that had the field. 0% can mean the field is new or unused.</p>
     <p><b>Have we got it? (months)</b>: how many months of unbroken data we hold, read month by month from the data lake.</p>
     <p><b>In Profile now (days)</b>: how far back an audience can look. Audiences read Profile, not the data lake, and Profile keeps each event dataset for a set number of days.</p>
-    <p><b>Record data is different.</b> Profile records and lookups (products, stores) have no dates: each row is the current version of one thing, updated in place. Their fields show how many records are held and whether audiences can use them, not months or days. A 0% there means none of the sampled records had it – on a big table it may still be on a few.</p></div>
+    <p><b>Lists are different.</b> Some data is a list of things – customers, products, stores – kept up to date, with no dates. For these you see how many there are and whether audiences can use them, not months or days. 0% means we didn't find it filled in: it may be new, or only filled in now and then.</p></div>
    <div class="panel"><h3 style="margin-top:0">The month-by-month strip</h3>${strip([null, 0, "?", 40, 75, 100])}${STRIP_LEGEND}
     <p style="margin-top:10px">A <b>“?”</b> month means data arrived but couldn't be read from the data lake – usually because it went straight into Profile, or the lake keeps only empty placeholder files for it. It is <b>not</b> the same as “no data”. To check by hand, open the field and use <b>SQL to check it yourself</b>.</p></div>
   </div>
