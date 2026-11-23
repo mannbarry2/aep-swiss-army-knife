@@ -46,14 +46,20 @@ ims = [{"email": "ann@acme.example", "status": "active", "groups": ["AA - Analys
 aa = roster + [{"login": "dan@acme.example", "email": "dan@acme.example"},
                {"login": "fred@acme.example", "email": "fred@acme.example"},
                {"login": "x@techacct.adobe.com", "email": "x@techacct.adobe.com"}]
-cull = {r[3]: r for r in al.cull_rows(events, aa, ims, groups, now)}
+cull = {r[4]: r for r in al.cull_rows(events, aa, ims, groups, now)}
 check("logged in: keep", cull["ann@acme.example"][0] == "No", cull["ann@acme.example"][:2])
 check("disabled in Analytics: cull", cull["cat@acme.example"][1].startswith("Disabled in Analytics"), cull["cat@acme.example"][:2])
 check("rights removed: cull", cull["dan@acme.example"][1].startswith("Analytics rights removed"), cull["dan@acme.example"][:2])
 check("no Admin Console account: cull", cull["fred@acme.example"][1].startswith("No Adobe account"), cull["fred@acme.example"][:2])
 check("profile but never set up in Analytics: cull", "never been set up" in cull["eve@acme.example"][1], cull["eve@acme.example"][:2])
 check("API account: check", cull["x@techacct.adobe.com"][0] == "Check")
-check("other access listed", cull["bob@acme.example"][10] == "AEP users", cull["bob@acme.example"][9:])
+check("other products listed by product", cull["bob@acme.example"][11] == "Adobe Experience Platform", cull["bob@acme.example"][10:])
+check("only Analytics is removed; the Adobe account is kept",
+      cull["eve@acme.example"][2].startswith("Remove from the Analytics product profile only: AA - Analysts")
+      and "leave their Adobe account alone" in cull["eve@acme.example"][2], cull["eve@acme.example"][2])
+check("other products named in what to do", "they also have Adobe Experience Platform" in cull["dan@acme.example"][2], cull["dan@acme.example"][2])
+check("no rights left: delete the Analytics user only", cull["fred@acme.example"][2].startswith("Delete their Analytics user"), cull["fred@acme.example"][2])
+check("never 'remove from the Admin Console'", not any("Admin Console" in r[2] for r in cull.values()))
 check("cull Yes rows first", list(cull.values())[0][0] == "Yes")
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

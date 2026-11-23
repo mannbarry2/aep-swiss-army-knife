@@ -64,7 +64,7 @@ from platform_access_and_audit.external_access_entitlement_and_usage_audit impor
     install_readonly_guard)
 
 SCRIPT_NAME = "analytics_logins_last_30_and_90_days.py"
-SCRIPT_VERSION = "0.2.0"
+SCRIPT_VERSION = "0.2.1"
 SCRIPT_DATE = "2026-11-23"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
@@ -109,6 +109,9 @@ def cull_rows(events: list[dict], aa_users: list[dict], ims_users: list[dict],
      Disabled in Analytics, Admin Console account, Analytics profiles held,
      Other Adobe access]."""
     aa_prof = analytics_profiles(ims_groups)
+    # "Acrobat Standard DC (ETLA - 0EDA...)" -> "Acrobat Standard DC": the licence code means nothing to a reader
+    product_of = {g.get("groupName"): re.sub(r"\s*\(.*\)\s*$", "", g.get("productName") or "").strip()
+                  for g in ims_groups}
     logins = defaultdict(lambda: [0, None])
     for e in events:
         who, t = (e.get("login") or "").strip().lower(), when(e.get("dateCreated"))
@@ -161,14 +164,28 @@ def cull_rows(events: list[dict], aa_users: list[dict], ims_users: list[dict],
             cull, why = "Yes", f"No login in {days} days"
         name = aa.get("fullName") or " ".join(x for x in (aa.get("firstName"), aa.get("lastName")) if x) \
             or " ".join(x for x in ((iu or {}).get("firstname"), (iu or {}).get("lastname")) if x)
-        rows.append([cull, why, name, email or k, n,
+        # Only Adobe Analytics is ever taken away. The Adobe account stays: the
+        # person may still need Workfront, AEP or anything else (Barry 2026-11-23).
+        products = sorted({product_of[g] for g in other if product_of.get(g)})
+        keep = (f" Keep their Adobe account: they also have {'; '.join(products)}." if products
+                else " They have nothing else in Adobe, but leave their Adobe account alone.")
+        if cull == "No":
+            todo = "Nothing – keep."
+        elif cull == "Check":
+            todo = "Ask the account's owner before changing anything."
+        elif held:
+            todo = (f"Remove from the Analytics product profile{'s' if len(held) > 1 else ''} only: "
+                    f"{', '.join(held)}." + (" Then delete their Analytics user." if v["aa"] else "") + keep)
+        else:
+            todo = "Delete their Analytics user (Analytics > Admin > Users) only." + (keep if iu else "")
+        rows.append([cull, why, todo, name, email or k, n,
                      last.replace(tzinfo=None) if last else None,
                      (now - last).days if last else None,
                      "Yes" if disabled else ("No" if v["aa"] else "Not in Analytics"),
                      ("Active" if active else "Disabled") if iu else "Not found",
-                     ", ".join(held), ", ".join(other)])
+                     "; ".join(held), "; ".join(products)])
     order = {"Yes": 0, "Check": 1, "No": 2}
-    rows.sort(key=lambda r: (order[r[0]], r[1], r[3]))
+    rows.sort(key=lambda r: (order[r[0]], r[1], r[4]))
     return rows
 
 
@@ -305,17 +322,19 @@ def write_cull_list(token, conf, label, events, roster, now, start, days) -> int
                              "the Admin Console user list and product profiles"),
               ("Limits", f"Web logins only (Excel add-in and mobile app logins are not counted). "
                          f"'No login' means none in the last {days} days, not never."),
-              ("Other Adobe access", "The last column lists everything else the person holds. "
-                                     "Removing someone from the Admin Console removes that too; "
-                                     "removing only their Analytics profiles does not.")]
+              ("Only Adobe Analytics is removed",
+               "Never remove anyone from the Admin Console from this list: they may still need "
+               "Workfront, AEP or another product. 'What to do' says exactly what to take away; "
+               "the last column shows the other Adobe products each person keeps.")]
     book.sheet("Summary", cols=["", ""], rows=[], facts=facts, widths=[60, 90])
     book.sheet("Cull list",
-               cols=["Cull", "Cull reason", "Name", "Email", f"Logins, last {days} days",
-                     "Last login (UTC)", "Days since last login", "Disabled in Analytics",
-                     "Admin Console account", "Analytics product profiles held",
-                     "Other Adobe access (product profiles and groups)"],
-               rows=rows, widths=[8, 58, 28, 38, 12, 18, 12, 14, 14, 46, 60],
-               number_formats={5: "#,##0", 6: "yyyy-mm-dd hh:mm", 7: "#,##0"},
+               cols=["Cull", "Cull reason", "What to do (Analytics only)", "Name", "Email",
+                     f"Logins, last {days} days", "Last login (UTC)", "Days since last login",
+                     "Disabled in Analytics", "Admin Console account",
+                     "Analytics product profiles held", "Other Adobe products (keep)"],
+               rows=rows, widths=[8, 50, 70, 28, 38, 12, 18, 12, 14, 14, 40, 44],
+               number_formats={6: "#,##0", 7: "yyyy-mm-dd hh:mm", 8: "#,##0"},
+               wrap_cols=(3,), row_height=30,
                red_when={1: "Yes"},
                note="One row per person. Cull = Yes first, grouped by reason.")
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
