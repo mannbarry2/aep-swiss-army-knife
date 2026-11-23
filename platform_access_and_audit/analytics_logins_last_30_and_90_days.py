@@ -64,7 +64,7 @@ from platform_access_and_audit.external_access_entitlement_and_usage_audit impor
     install_readonly_guard)
 
 SCRIPT_NAME = "analytics_logins_last_30_and_90_days.py"
-SCRIPT_VERSION = "0.2.1"
+SCRIPT_VERSION = "0.2.2"
 SCRIPT_DATE = "2026-11-23"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
@@ -337,6 +337,16 @@ def write_cull_list(token, conf, label, events, roster, now, start, days) -> int
                wrap_cols=(3,), row_height=30,
                red_when={1: "Yes"},
                note="One row per person. Cull = Yes first, grouped by reason.")
+    # The evidence: every login the counts came from, newest first.
+    log = sorted(([when(e.get("dateCreated")), (e.get("login") or "").strip().lower(),
+                   e.get("eventDescription") or "", e.get("rsid") if e.get("rsid") not in (None, "N/A") else ""]
+                  for e in events if when(e.get("dateCreated"))), key=lambda r: r[0], reverse=True)
+    book.sheet("Login log",
+               cols=["When (UTC)", "Login", "Event", "Report suite"],
+               rows=[[t.replace(tzinfo=None), who, ev, rs] for t, who, ev, rs in log],
+               widths=[18, 40, 44, 20], number_formats={1: "yyyy-mm-dd hh:mm"},
+               note=f"Every successful Analytics login in the last {days} days, newest first, "
+                    f"as Adobe's usage log records it ({len(log):,} logins).")
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     path = book.save(OUTPUT_DIR / f"Adobe Analytics cull list - last {days} days - {label} - {now:%Y-%m-%d}.xlsx")
     print(f"\nCull Yes {n['Yes']}, Check {n['Check']}, No {n['No']}.")
