@@ -410,8 +410,8 @@ from data_dictionary_explorer_and_audience_tools import system_times
 # Constants
 # ----------------------------------------------------------------------------
 SCRIPT_NAME    = "data_dictionary_v3"
-SCRIPT_VERSION = "3.4.28"
-SCRIPT_DATE    = "2026-11-13"
+SCRIPT_VERSION = "3.4.29"
+SCRIPT_DATE    = "2026-11-23"
 SCRIPT_AUTHOR  = "Barry Mann (barrymann.com)"
 AUTHOR_SITE     = "https://barrymann.com"
 AUTHOR_LINKEDIN = "https://www.linkedin.com/in/barrymann/"
@@ -533,6 +533,20 @@ PROFILE_TAB_COLOR = TAB_COLOURS[("profile", True)]
 # Human labels for schema_kind(), used as the filterable "Kind" column on the
 # Schemas and Datasets tabs (same axis as the tab colour hue).
 KIND_LABEL = {"profile": "Profile", "event": "Event", "other": "Custom"}
+
+
+def schema_behaviour(*schemas) -> str:
+    """'Record' or 'Time-series' from a schema's meta:extends (v3.4.29). The
+    class alone can't say: a custom class can be either, and only time-series
+    data has dates (record data -- products, stores, customers -- is the current
+    version of each thing, updated in place). '' when neither is declared."""
+    ext = " ".join(str(x) for sch in schemas if isinstance(sch, dict)
+                   for x in (sch.get("meta:extends") or []))
+    if "xdm/data/time-series" in ext:
+        return "Time-series"
+    if "xdm/data/record" in ext:
+        return "Record"
+    return ""
 
 
 def schema_kind(meta_class: str) -> str:
@@ -1203,6 +1217,42 @@ def flatten_fields(node, prefix="", depth=0, tprefix=""):
             disp = sub.get("meta:xdmType") or sub.get("format") or t or "object"
             rows.append((path, disp, title, fpath, desc, req))
     return rows
+
+
+ENUM_COLUMN = "Fixed list of allowed values (enum)"
+
+
+def enum_fields(node, prefix="", depth=0):
+    """{dot path: warning text} for every field whose schema carries an XDM
+    'enum' -- a fixed list of allowed values. Adobe REJECTS a record whose value
+    is not on the list (e.g. 'fuel pump' missing from a list of store services
+    fails ingestion), so the dictionary flags these fields (v3.4.29). Only
+    'enum' is enforced; 'meta:enum' alone is display labels and is not flagged.
+    Paths match flatten_fields (array-of-object levels carry '[]')."""
+    out = {}
+    if depth > 18 or not isinstance(node.get("properties"), dict):
+        return out
+
+    def text(vals):
+        vals = [str(v) for v in vals]
+        shown = ", ".join(vals[:8]) + (f", ... ({len(vals)} in all)" if len(vals) > 8 else "")
+        return f"Yes – only {len(vals)} value{'s' if len(vals) != 1 else ''} accepted: {shown}"
+    for key, sub in node["properties"].items():
+        if not isinstance(sub, dict):
+            continue
+        path = f"{prefix}.{key}" if prefix else key
+        t = sub.get("type")
+        if t == "object" and isinstance(sub.get("properties"), dict):
+            out.update(enum_fields(sub, path, depth + 1))
+        elif t == "array":
+            items = sub.get("items") or {}
+            if isinstance(items, dict) and isinstance(items.get("properties"), dict):
+                out.update(enum_fields(items, path + "[]", depth + 1))
+            elif isinstance(items, dict) and isinstance(items.get("enum"), list) and items["enum"]:
+                out[path + "[]"] = text(items["enum"])
+        elif isinstance(sub.get("enum"), list) and sub["enum"]:
+            out[path] = text(sub["enum"])
+    return out
 
 
 # ----------------------------------------------------------------------------
@@ -2200,6 +2250,7 @@ def collect_sandbox(token, conf, sb):
                            "fields will be empty.")
             full = {}
         fields = flatten_fields(full)
+        enums = enum_fields(full)
 
         field_rows = []
         n_identities = n_rels = n_labels = 0
@@ -2251,6 +2302,7 @@ def collect_sandbox(token, conf, sb):
                                        or full.get("description")),
             "class": cls,
             "meta_class": raw.get("meta:class") or "",
+            "behaviour": schema_behaviour(full, raw),
             "profile_enabled": sid in profile_by_schema,
             "analytics": is_adobe_analytics(raw, (r[0] for r in field_rows)),
             "kind": KIND_LABEL[schema_kind(raw.get("meta:class") or "")],
@@ -2262,6 +2314,7 @@ def collect_sandbox(token, conf, sb):
             "last_mod": lmod,
             "id": sid,
             "fields": field_rows,
+            "enums": enums,
             "n_fields": len(field_rows),
             "n_identities": n_identities,
             "n_relationships": n_rels,
@@ -2360,11 +2413,12 @@ def print_sandbox(result):
 # ----------------------------------------------------------------------------
 # Columns for the Schemas index tab (one row per kept schema).
 SCHEMA_CSV_COLUMNS = ["Sandbox", "Schema", "Description", "Class", "Kind",
-                      "In Profile",
+                      "Record or time-series", "In Profile",
                       "Datasets", "Data lake GB", "Data lake rows",
                       "Data lake TTL (days)", "Profile GB", "Profile TTL (days)",
                       "SQL table names", "Fields", "Identities",
-                      "Relationships", "Friendly-labelled fields", "Last Modified",
+                      "Relationships", "Fields with a fixed value list (enum)",
+                      "Friendly-labelled fields", "Last Modified",
                       "Adobe Analytics", "Schema $id"]
 
 
@@ -2372,7 +2426,9 @@ SCHEMA_CSV_COLUMNS = ["Sandbox", "Schema", "Description", "Class", "Kind",
 # tab's title block, so it isn't repeated on every row).
 SCHEMA_FIELD_COLUMNS = ["Field (dot notation)", "Data Type", "Friendly Name",
                         "Friendly Path", "Description", "Required", "Identity",
-                        "Relationship -> target"]
+                        "Relationship -> target", ENUM_COLUMN]
+# Enum warnings in dark orange: a value not on the list is rejected at ingestion.
+ENUM_COLOUR = "C55A11"
 _HEADER_BG = colours.HEADER
 LINK_COLOUR = "0563C1"
 
@@ -2776,7 +2832,7 @@ def _coverage_status(k):
 CONFIDENTIAL = "STRICTLY CONFIDENTIAL"
 FIELD_INDEX_COLUMNS = ["Field (dot notation)", "Data Type", "Friendly Name",
                        "Friendly Path", "Description", "Identity", "Schema",
-                       "SQL table names", "Tab", "Coverage %",
+                       "SQL table names", "Tab", ENUM_COLUMN, "Coverage %",
                        TOP_VALUES_COLUMN]
 
 
@@ -4171,13 +4227,14 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
         for (fpath, dtype, friendly, fpath_t, desc, req, ident, rel) in k["fields"]:
             info = dd.get(fpath, {})
             index_rows.append((fpath, dtype, friendly, fpath_t, desc, ident,
-                               k["title"], tnames, name, info.get("coverage"),
+                               k["title"], tnames, name,
+                               (k.get("enums") or {}).get(fpath), info.get("coverage"),
                                info.get("top"), hist.get(fpath),
                                _sql_check(k, fpath, dtype, snap, sql_since)))
     index_rows.sort(key=lambda x: (x[0].lower(), x[6].lower()))
     ridx = hr + 1
-    for (fpath, dtype, friendly, fpath_t, desc, ident, sch, tnames, tab, cov,
-         top, h, sql) in index_rows:
+    for (fpath, dtype, friendly, fpath_t, desc, ident, sch, tnames, tab, enum,
+         cov, top, h, sql) in index_rows:
         fi.cell(ridx, 1, fpath)
         fi.cell(ridx, 2, dtype)
         fi.cell(ridx, 3, friendly)
@@ -4187,21 +4244,23 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
         fi.cell(ridx, 7, sch)
         fi.cell(ridx, 8, tnames)
         fi.cell(ridx, 9, tab)
+        if enum:
+            fi.cell(ridx, 10, enum).font = Font(color=ENUM_COLOUR)
         if cov is not None:
-            cc = fi.cell(ridx, 10, cov)
+            cc = fi.cell(ridx, 11, cov)
             cc.alignment = center
             cc.number_format = '0"%"'
-        fi.cell(ridx, 11, top)
-        put_history(fi, ridx, 12, h)
+        fi.cell(ridx, 12, top)
+        put_history(fi, ridx, 13, h)
         fi.cell(ridx, len(fi_cols), sql).font = sql_font
         ridx += 1
-    autofit(fi, [52, 18, 28, 40, 50, 20, 38, 34, 24, 11, 60]
+    autofit(fi, [52, 18, 28, 40, 50, 20, 38, 34, 24, 34, 11, 60]
             + (hist_widths if any_hist else []) + [sql_width])
     # What each run of columns is for, on the row above the header.
-    _band(fi, hr - 1, 1, 9, BAND_FIELD)
-    _band(fi, hr - 1, 10, 11, BAND_DATA)
+    _band(fi, hr - 1, 1, 10, BAND_FIELD)
+    _band(fi, hr - 1, 11, 12, BAND_DATA)
     if any_hist:
-        _band(fi, hr - 1, 12, 11 + len(hist_cols), BAND_HISTORY)
+        _band(fi, hr - 1, 13, 12 + len(hist_cols), BAND_HISTORY)
     _band(fi, hr - 1, len(fi_cols), len(fi_cols), BAND_SQL)
 
     # ---- Field History (BETA): the heartbeat as numbers, month by month -----
@@ -4266,22 +4325,23 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
     rr = hr + 1
     for res, k, name in tabbed:
         row = [name, res["title"], k["title"], k.get("description", ""),
-               k["class"], k.get("kind"),
+               k["class"], k.get("kind"), k.get("behaviour") or "",
                "Yes" if k.get("profile_enabled") else "No", k["datasets"],
                k.get("lake_gb"), k.get("lake_rows"), k.get("lake_ttl_days"),
                k.get("profile_gb"), k.get("profile_ttl_days"),
                _sql_table_names(k), k["n_fields"], k["n_identities"],
-               k["n_relationships"], k["n_labels"], k["last_mod"],
+               k["n_relationships"], len(k.get("enums") or {}) or None,
+               k["n_labels"], k["last_mod"],
                "Yes" if k.get("analytics") else "No", k["id"]]
         for c, val in enumerate(row, 1):
             cell = sh.cell(rr, c, val)
-            if c in (9, 12) and val is not None:
+            if c in (10, 13) and val is not None:
                 cell.number_format = "#,##0.00"
-            elif c in (10, 11, 13) and val is not None:
+            elif c in (11, 12, 14) and val is not None:
                 cell.number_format = "#,##0"
         rr += 1
-    autofit(sh, [26, 18, 38, 50, 22, 9, 10, 9, 13, 15, 13, 11, 13, 40, 7, 10,
-                 13, 16, 16, 10, 58])
+    autofit(sh, [26, 18, 38, 50, 22, 9, 12, 10, 9, 13, 15, 13, 11, 13, 40, 7, 10,
+                 13, 16, 16, 16, 10, 58])
 
     # ---- Datasets tab: friendly name -> SQL table (system) name -------------
     # EVERY dataset in each sandbox, so a query can be aimed at the right table.
@@ -4610,23 +4670,26 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
             sheet.cell(ridx, 6, req).alignment = center
             sheet.cell(ridx, 7, ident)
             sheet.cell(ridx, 8, rel)
+            enum = (k.get("enums") or {}).get(fpath)
+            if enum:
+                sheet.cell(ridx, 9, enum).font = Font(color=ENUM_COLOUR)
             if dd:
                 info = dd.get(fpath, {})
-                cov = sheet.cell(ridx, 9, info.get("coverage"))
+                cov = sheet.cell(ridx, 10, info.get("coverage"))
                 cov.alignment = center
                 cov.number_format = '0"%"'
-                sheet.cell(ridx, 10, info.get("top"))
+                sheet.cell(ridx, 11, info.get("top"))
             if hist:
                 put_history(sheet, ridx, hist_at, hist.get(fpath))
             sheet.cell(ridx, len(cols),
                        _sql_check(k, fpath, dtype, snap, sql_since)).font = sql_font
             ridx += 1
-        autofit(sheet, [50, 20, 28, 40, 50, 9, 22, 42]
+        autofit(sheet, [50, 20, 28, 40, 50, 9, 22, 42, 34]
                 + ([11, 70] if dd else [])
                 + (hist_widths if hist else []) + [sql_width])
         # Bands over the right-hand groups; row 6 starts with the table names.
         if dd:
-            _band(sheet, hr - 1, 9, 10, BAND_DATA)
+            _band(sheet, hr - 1, 10, 11, BAND_DATA)
         if hist:
             _band(sheet, hr - 1, hist_at, hist_at + len(hist_cols) - 1, BAND_HISTORY)
         _band(sheet, hr - 1, len(cols), len(cols), BAND_SQL)

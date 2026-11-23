@@ -46,8 +46,8 @@ from data_dictionary_explorer_and_audience_tools import dictionary_colours as co
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.5.0"
-SCRIPT_DATE = "2026-11-13"
+SCRIPT_VERSION = "0.6.0"
+SCRIPT_DATE = "2026-11-23"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
 RAW_PQL_MAX = 60_000        # characters of raw rule kept per audience (the rest is in the PQL file)
@@ -186,6 +186,7 @@ def build_model(wbk: dict, pql: dict, workbook_name: str, label: str = "") -> di
             "tab": r.get("Tab"), "title": title, "name": re.sub(r"\s+schema$", "", title, flags=re.I) or title,
             "desc": r.get("Description"),
             "cls": r.get("Class"), "kind": r.get("Kind"), "profile": _yes(r.get("In Profile")),
+            "beh": r.get("Record or time-series") or "",
             "gb": _num(r.get("Data lake GB")), "rows": _num(r.get("Data lake rows")),
             "ttl": _num(r.get("Data lake TTL (days)")), "pgb": _num(r.get("Profile GB")),
             "pttl": _num(r.get("Profile TTL (days)")), "tables": r.get("SQL table names"),
@@ -235,7 +236,10 @@ def build_model(wbk: dict, pql: dict, workbook_name: str, label: str = "") -> di
             "pdays": _num(r.get("In Profile now (days)")), "pdet": r.get("Profile detail"),
             "hist": [h.get(m) for m in months] if h else [],
             "spark": r.get(month_col) if month_col else None,
-            "sql": r.get("SQL to check it (paste into Query Service)")})
+            "sql": r.get("SQL to check it (paste into Query Service)"),
+            # v0.6.0 (dictionary v3.4.29): a fixed list of allowed values -- a value
+            # not on it is rejected when data is loaded.
+            "enum": r.get("Fixed list of allowed values (enum)") or tab_row.get("Fixed list of allowed values (enum)")})
         if f_ix[path] not in schemas[s]["f"]:
             schemas[s]["f"].append(f_ix[path])
 
@@ -603,6 +607,22 @@ const whereBadge = a => a.where ? `<span class="badge ${WHERE_RAG(a.where)}">${h
 const kindOf = k => ({Profile: "profile", Event: "event"})[k] || "other";
 const kindWord = k => ({Profile: "Profile record", Event: "Event"})[k] || "Lookup / other";
 const fieldKind = f => kindOf(D.schemas[f.on[0].s].kind);
+/* v0.6.0: record data (Profile records, lookups such as products or stores) has no dates –
+   each row is simply the latest version of one thing – so it is shown without the
+   month-by-month history, which only means something for events. */
+// The workbook says Record / Time-series from the schema itself (v3.4.29); older
+// workbooks don't, so fall back to the class (Event = time-series).
+const isRecord = s => D.schemas[s].beh ? D.schemas[s].beh === "Record" : kindOf(D.schemas[s].kind) !== "event";
+/* v0.6.0: fields with a fixed list of allowed values (an XDM enum). Early on these were
+   used to keep bad data out; a value not on the list makes Adobe reject the record. */
+const fieldEnum = f => (f.on.find(o => o.enum) || {}).enum || "";
+const ENUM_TIP = "Fixed list of allowed values: a value not on the list is rejected when data is loaded";
+const enumBadge = f => fieldEnum(f) ? `<span class="badge AMBER" title="${h(ENUM_TIP)}">Fixed list</span>` : "";
+const coverWords = (cov, rows) => {
+  if (num(cov) === null) return "";
+  if (cov > 0) return `In a sample of records it was filled in for <b>${fmt(cov, 0)}%</b> of them.`;
+  return `None of the records sampled had it${num(rows) > 1000 ? ` – but only a sample is read (up to 1,000 of ${fmt(rows, 0)} records), so it may be on a few records not sampled, or be new and not loaded yet` : " – it may be new and not loaded yet"}.`;
+};
 const fieldLabel = f => f.name || f.path.split(".").pop().replace("[]", "");
 const profileWord = p => p ? '<span class="badge b-in">In Profile</span>' : '<span class="badge b-out">Not in Profile</span>';
 const dsInProfile = d => /^profile/i.test(String(d.profile || ""));
@@ -648,7 +668,8 @@ function aaNote(what) {
 /* ---------- search ---------- */
 const IDX = [];
 D.fields.forEach((f, i) => IDX.push({t: "f", i, title: fieldLabel(f), sub: f.path,
-  hay: [f.name, f.path, f.fpath, f.desc, ...f.on.map(o => D.schemas[o.s].title), ...f.on.map(o => o.top)].join(" ").toLowerCase()}));
+  vals: [...new Set(f.on.flatMap(o => String(o.top || "").split(" | ")).filter(Boolean))],
+  hay: [f.name, f.path, f.fpath, f.desc, ...f.on.map(o => D.schemas[o.s].title), ...f.on.map(o => o.top), ...f.on.map(o => o.enum)].join(" ").toLowerCase()}));
 D.schemas.forEach((s, i) => IDX.push({t: "s", i, title: s.name, sub: `${kindWord(s.kind)} schema · ${plural(s.f.length, "field")}`,
   hay: [s.tab, s.title, s.desc, s.cls, s.tables].join(" ").toLowerCase()}));
 D.datasets.forEach((d, i) => IDX.push({t: "d", i, title: d.name || d.table, sub: `dataset · ${d.table || ""}`,
@@ -663,13 +684,25 @@ D.destinations.forEach((x, i) => IDX.push({t: "x", i, title: x.name || x.dest, s
   hay: [x.name, x.dest, x.id].join(" ").toLowerCase()}));
 const TYPE_LABEL = {f: "Field", s: "Schema", d: "Dataset", a: "Audience", j: "Journey", r: "Source", x: "Destination"};
 const TYPE_BADGE = {f: "b-event", s: "b-profile", d: "b-out", a: "b-aud", j: "b-jrn", r: "b-src", x: "b-dst"};
+/* v0.6.0: a word also matches its singular ("gardens" finds "Garden"), and a field
+   found through one of its sampled values says which value, e.g. "Covent Garden Dragon Hall 3%". */
+const hasWord = (hay, w) => hay.includes(w) || (w.length > 3 && w.endsWith("s") && hay.includes(w.slice(0, -1)));
+const valueHit = (e, words) => {
+  if (!e.vals || !e.vals.length) return "";
+  const named = [e.title, e.sub].join(" ").toLowerCase();
+  if (words.every(w => hasWord(named, w))) return "";
+  return e.vals.find(v => words.every(w => hasWord(v.toLowerCase(), w)))
+      || e.vals.find(v => words.some(w => hasWord(v.toLowerCase(), w))) || "";
+};
+const hitLine = e => e.hit ? `<div class="sub">Value seen: <b>${h(e.hit)}</b></div>` : "";
 function search(q, limit) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const out = [];
-  for (const e of IDX) {
-    if (!shown(e.t, e.i)) continue;
-    if (!words.every(w => e.hay.includes(w))) continue;
+  for (const e0 of IDX) {
+    if (!shown(e0.t, e0.i)) continue;
+    if (!words.every(w => hasWord(e0.hay, w))) continue;
+    const hit = valueHit(e0, words), e = hit ? {...e0, hit} : e0;
     const t = e.title.toLowerCase(), s = (e.sub || "").toLowerCase(), q0 = q.toLowerCase().trim();
     let sc = 0;
     if (t === q0 || s === q0) sc += 100; else if (t.startsWith(q0)) sc += 60; else if (t.includes(q0)) sc += 40;
@@ -681,7 +714,7 @@ function search(q, limit) {
   return out.slice(0, limit || 400).map(x => x[1]);
 }
 function mountSearch(el, big) {
-  el.innerHTML = SEARCH_ICON + `<input type="search" placeholder="${big ? "Search fields, schemas, datasets and audiences – try “slot” or “coupon”" : "Search…  ( / )"}" autocomplete="off" aria-label="Search"><div class="drop"></div>`;
+  el.innerHTML = SEARCH_ICON + `<input type="search" placeholder="${big ? "Search fields, schemas, datasets, audiences – and the values in them, e.g. a store or brand name" : "Search…  ( / )"}" autocomplete="off" aria-label="Search"><div class="drop"></div>`;
   const inp = el.querySelector("input"), drop = el.querySelector(".drop");
   let res = [], sel = -1;
   const show = () => {
@@ -689,7 +722,7 @@ function mountSearch(el, big) {
     res = q ? search(q, 12) : [];
     sel = -1;
     if (!q) { drop.style.display = "none"; return; }
-    drop.innerHTML = (res.length ? res.map(e => `<a href="${href[e.t](e.i)}"><span class="badge ${TYPE_BADGE[e.t]}">${TYPE_LABEL[e.t]}</span><span>${h(e.title)}<div class="sub">${h(e.sub)}</div></span></a>`).join("")
+    drop.innerHTML = (res.length ? res.map(e => `<a href="${href[e.t](e.i)}"><span class="badge ${TYPE_BADGE[e.t]}">${TYPE_LABEL[e.t]}</span><span>${h(e.title)}<div class="sub">${h(e.sub)}</div>${hitLine(e)}</span></a>`).join("")
       : `<a><span class="sub">Nothing matches “${h(q)}”.</span></a>`) + `<a class="all" href="#/search/${enc(q)}">See all results for “${h(q)}” →</a>`;
     drop.style.display = "block";
   };
@@ -979,6 +1012,13 @@ function topValues(s, limit) {
   return `<div class="vals${limit ? " mini" : ""}">${shown.map(([v, n, what]) => `<span title="${h(v)}${n ? ` – ${h(n)} ${what}` : ""}">${h(v === "" ? "(blank)" : v)}${n ? `<b>${h(n)}</b>` : ""}</span>`).join("")}${limit && vals.length > limit ? `<em>+${vals.length - limit}</em>` : ""}</div>`;
 }
 
+function recordPanel(o, s) {
+  return `<div class="grid g3">
+    <div><div class="sub">Filled in (sample of records)</div><div class="big">${num(o.cov) === null ? "–" : fmt(o.cov, 0) + "%"}</div>${num(o.cov) === 0 ? `<div class="sub">${coverWords(0, s.rows)}</div>` : ""}${o.top ? `<div class="sub" style="margin-top:6px">Most common values (personal data masked):</div>${topValues(o.top)}` : ""}</div>
+    <div><div class="sub">Records held</div><div class="big">${num(s.rows) === null ? "–" : fmt(s.rows, 0)}</div><div class="sub">Record data: one row per ${kindOf(s.kind) === "profile" ? "customer" : "item"}, kept up to date in place. No dates, so no month-by-month history.</div></div>
+    <div><div class="sub">Can audiences use it?</div><div class="big">${s.profile ? "Yes" : "No"}</div><div class="sub">${s.profile ? "Its data is in Profile." : "Not in Profile – it is for SQL and reporting."}</div></div>
+  </div>`;
+}
 function pageField(i) {
   const f = D.fields[i];
   const schemaIdx = uniq(visOn(f).map(o => o.s));
@@ -991,9 +1031,15 @@ function pageField(i) {
   const ident = f.on.map(o => o.ident).find(Boolean), rel = f.on.map(o => o.rel).find(Boolean);
   const say = [];
   say.push(`It holds ${h(typeWords(f.type))}${f.on.length > 1 ? ` and appears in ${plural(f.on.length, "schema")}` : ` in the <a href="${href.s(f.on[0].s)}">${h(D.schemas[f.on[0].s].name)}</a> schema`}.`);
-  if (cov >= 0) say.push(`In a recent sample it was filled in for <b>${fmt(cov, 0)}%</b> of records${f.on.length > 1 ? " (best schema)" : ""}.`);
-  if (best > 0) say.push(`We hold about <b>${fmt(best)} months</b> of it.`);
-  if (pd > 0) say.push(`Profile has <b>${fmt(pd, 0)} days</b> of it right now, so audiences can look back that far.`);
+  const allRec = f.on.every(o => isRecord(o.s));
+  if (allRec) {
+    say.push(`It is <b>record data</b>: each row is the current version of one thing (a ${kindOf(D.schemas[f.on[0].s].kind) === "profile" ? "customer" : "product, store or other item"}), with no dates, so there is no history by month.`);
+    if (cov >= 0) say.push(coverWords(cov, Math.max(...f.on.map(o => num(D.schemas[o.s].rows) || 0))));
+  } else {
+    if (cov >= 0) say.push(`In a recent sample it was filled in for <b>${fmt(cov, 0)}%</b> of records${f.on.length > 1 ? " (best schema)" : ""}.`);
+    if (best > 0) say.push(`We hold about <b>${fmt(best)} months</b> of it.`);
+    if (pd > 0) say.push(`Profile has <b>${fmt(pd, 0)} days</b> of it right now, so audiences can look back that far.`);
+  }
   say.push(aud.length ? `<b>${plural(aud.length, "audience")}</b> use it.` : "No audience uses it yet.");
   const rows = visOn(f).map(o => ({o, s: D.schemas[o.s]}));
   return `<div class="crumb"><a href="#/fields">Fields</a> › ${h(f.fpath || f.path)}</div>
@@ -1001,6 +1047,7 @@ function pageField(i) {
     <div class="copyrow" style="max-width:760px"><pre class="code">${h(f.path)}</pre>${copyBtn(f.path)}</div>
     ${f.desc ? `<p class="say">${h(f.desc)}</p>` : ""}
     <p class="say">${say.join(" ")}</p>
+    ${fieldEnum(f) ? `<div class="panel" style="border-left:4px solid #C55A11;margin:10px 0"><b>Fixed list of allowed values.</b> This field only accepts the values listed in its schema; a record with any other value is <b>rejected when it is loaded</b>. If new values are coming, the list must be updated first.<div class="sub" style="margin-top:6px">${h(fieldEnum(f).replace(/^Yes – o/, "O"))}</div></div>` : ""}
     ${ident || rel ? `<p>${ident ? `<span class="badge b-profile">Identity: ${h(ident)}</span>` : ""}${rel ? `<span class="badge b-other">Links to ${h(rel)}</span>` : ""}</p>` : ""}
     <h2>Lineage</h2>
     ${lineage([
@@ -1013,12 +1060,12 @@ function pageField(i) {
     <h2 id="f-where">Where it lives, and how good the data is</h2>
     ${rows.map(({o, s}) => `<div class="panel" style="margin-bottom:12px">
       <h3 style="margin-top:0"><a href="${href.s(o.s)}">${h(s.name)}</a> <span class="badge b-${kindOf(s.kind)}">${kindWord(s.kind)}</span>${profileWord(s.profile)}${o.req ? '<span class="badge b-out">Required</span>' : ""}</h3>
-      <div class="grid g3">
+      ${isRecord(o.s) ? recordPanel(o, s) : `<div class="grid g3">
         <div><div class="sub">Filled in (recent sample)</div><div class="big">${num(o.cov) === null ? "–" : fmt(o.cov, 0) + "%"}</div>${o.top ? `<div class="sub" style="margin-top:6px">Most common values (personal data masked):</div>${topValues(o.top)}` : ""}</div>
         <div><div class="sub">Have we got it? (months of data)</div><div class="big">${num(o.months) === null ? "?" : fmt(o.months)} <small>months</small></div><div class="sub">${h(o.hdet || "")}</div></div>
         <div><div class="sub">In Profile now</div><div class="big">${num(o.pdays) === null ? (o.pdays ? h(o.pdays) : "–") : fmt(o.pdays, 0)} <small>days</small></div><div class="sub">${h(o.pdet || "")}</div></div>
       </div>
-      <h3>Month by month</h3>${strip(o.hist)}${STRIP_LEGEND}
+      <h3>Month by month</h3>${strip(o.hist)}${STRIP_LEGEND}`}
       ${o.sql ? `<details><summary>SQL to check it yourself (paste into Query Service)</summary><div class="copyrow"><pre class="code">${h(o.sql)}</pre>${copyBtn(o.sql)}</div></details>` : ""}
     </div>`).join("")}
     <h2 id="f-aud">Audiences that read this field</h2>
@@ -1067,13 +1114,13 @@ function srcCols() {
 function fieldCols(s) {
   const pick = f => s === undefined ? f.on.reduce((m, o) => (num(o.months) || 0) >= (num(m.months) || 0) ? o : m, f.on[0]) : f.on.find(o => o.s === s);
   return [
-    {label: "Field", v: f => fieldLabel(f).toLowerCase(), html: f => `<a href="${href.f(by.field[f.path])}">${h(fieldLabel(f))}</a><div class="sub">${h(f.path)}</div>`},
+    {label: "Field", v: f => fieldLabel(f).toLowerCase(), html: f => `<a href="${href.f(by.field[f.path])}">${h(fieldLabel(f))}</a> ${enumBadge(f)}<div class="sub">${h(f.path)}</div>`},
     {label: "Holds", v: f => typeWords(f.type), html: f => h(typeWords(f.type))},
     ...(s === undefined ? [{label: "Schemas", num: true, v: f => f.on.length, html: f => fmt(f.on.length, 0)}] : []),
     {label: "Filled in", num: true, v: f => num(pick(f).cov), html: f => covBar(pick(f).cov), tip: "Share of a recent sample of records with this field filled in"},
-    {label: "Most common", v: f => pick(f).top || "", html: f => topValues(pick(f).top, 3) || '<span class="sub">–</span>', tip: "Top values in the recent sample, with how many records had each (personal data masked)"},
-    {label: "Months held", num: true, v: f => num(pick(f).months), html: f => num(pick(f).months) === null ? '<span class="sub">?</span>' : fmt(pick(f).months), tip: "Have we got it? Months of unbroken data"},
-    {label: "Profile days", num: true, v: f => num(pick(f).pdays), html: f => num(pick(f).pdays) === null ? '<span class="sub">–</span>' : fmt(pick(f).pdays, 0), tip: "Days of it in Profile now"},
+    {label: "Most common", v: f => pick(f).top || "", html: f => topValues(pick(f).top, 3) || '<span class="sub">–</span>', tip: "Top values in the recent sample, with the share of records that had each (personal data masked). The filter box searches these values too"},
+    ...(s !== undefined && isRecord(s) ? [] : [{label: "Months held", num: true, v: f => num(pick(f).months), html: f => num(pick(f).months) === null ? '<span class="sub">?</span>' : fmt(pick(f).months), tip: "Have we got it? Months of unbroken data (events only)"},
+    {label: "Profile days", num: true, v: f => num(pick(f).pdays), html: f => num(pick(f).pdays) === null ? '<span class="sub">–</span>' : fmt(pick(f).pdays, 0), tip: "Days of it in Profile now (events only)"}]),
     {label: "Audiences", num: true, v: f => f.aud.length, html: f => f.aud.length ? `<b>${fmt(f.aud.length, 0)}</b>` : '<span class="sub">0</span>'},
   ];
 }
@@ -1094,7 +1141,7 @@ function pageSchema(i) {
   const used = schemaUsed(i).sort((x, y) => D.fields[y].aud.length - D.fields[x].aud.length);
   const aud = schemaAud(i).sort(audSort);
   const kind = kindOf(s.kind);
-  const what = {profile: "one record per customer (or account) – the facts about them", event: "things that happened, each with a date and time", other: "reference data, such as products or stores, that other data links to"}[kind];
+  const what = {profile: "one record per customer (or account) – the facts about them", event: "things that happened, each with a date and time", other: "reference data, such as products or stores, that other data links to"}[isRecord(i) ? kind : "event"];
   return `<div class="crumb"><a href="#/schemas">Schemas</a> › ${h(s.title)}</div>
     <h1>${h(s.name)}</h1>
     <p><span class="badge b-${kind}">${kindWord(s.kind)}</span>${profileWord(s.profile)}</p>
@@ -1112,6 +1159,7 @@ function pageSchema(i) {
       {title: "Fields audiences read", items: used.map(f => N("f", f)), more: "#s-fields", empty: "No audience reads any of its fields."},
       {title: "Audiences", items: aud.map(a => N("a", a)), more: "#s-aud", empty: "None."}])}
     <h2 id="s-fields">All ${plural(s.f.length, "field")}</h2>
+    ${(n => n ? `<p class="say"><span class="badge AMBER">Fixed list</span> ${plural(n, "field")} only accept${n === 1 ? "s" : ""} values from a fixed list; anything else is rejected when it is loaded. Type “fixed list” in the filter to see them.</p>` : "")(s.f.filter(x => D.fields[x].on.some(o => o.s === i && o.enum)).length)}
     <div class="tools"><input type="search" placeholder="Filter these fields…" data-filter="t-sf"><span class="count" id="t-sf-count"></span></div>
     ${table("t-sf", fieldCols(i), s.f.map(f => D.fields[f]))}
     <h2 id="s-ds">Datasets</h2>${table("t-sds", dsCols(), s.ds.map(d => D.datasets[d]), {sort: 4, dir: -1})}
@@ -1211,8 +1259,8 @@ function applyFilter(id) {
   const rows = (F ? F.rowsAll : T.all || T.rows).filter(r => {
     if (F) for (const k of F.on) if (!F.chips[k].test(r)) return false;
     if (!words.length) return true;
-    const hay = (r.__hay || (r.__hay = JSON.stringify([r.name, r.path, r.fpath, r.desc, r.tab, r.title, r.table, r.schema, r.tags, r.id]).toLowerCase()));
-    return words.every(w => hay.includes(w));
+    const hay = (r.__hay || (r.__hay = JSON.stringify([r.name, r.path, r.fpath, r.desc, r.tab, r.title, r.table, r.schema, r.tags, r.id, r.top, ...(Array.isArray(r.on) ? r.on.flatMap(o => [o.top, o.enum ? "fixed list enum " + o.enum : ""]) : [])]).toLowerCase()));
+    return words.every(w => hasWord(hay, w));
   });
   T.rows = rows;
   const c = document.getElementById(id + "-count");
@@ -1338,8 +1386,8 @@ function pageSource(i) {
 function pageSearch(q) {
   const res = search(q, 400);
   const groups = ["f", "s", "d", "a", "j", "x", "r"].map(t => [t, res.filter(e => e.t === t)]).filter(g => g[1].length);
-  return `<h1>Results for “${h(q)}”</h1><p class="lede">${res.length ? plural(res.length, "match", "matches") : "Nothing matches. Try part of a word, or a friendly name such as “email” or “store”."}</p>
-    ${groups.map(([t, xs]) => `<h2>${TYPE_LABEL[t]}s <span class="count">${xs.length}</span></h2><div class="panel" style="padding:6px 14px">${xs.slice(0, 100).map(e => `<div style="padding:5px 0;border-bottom:1px solid var(--line)"><a href="${href[e.t](e.i)}">${h(e.title)}</a> <span class="sub">${h(e.sub)}</span></div>`).join("")}${xs.length > 100 ? `<div class="hint">…and ${xs.length - 100} more; add another word to narrow it down.</div>` : ""}</div>`).join("")}`;
+  return `<h1>Results for “${h(q)}”</h1><p class="lede">${res.length ? plural(res.length, "match", "matches") : "Nothing matches. Try part of a word, a friendly name such as “email” or “store”, or a value such as a store or brand name. Values come from a sample of records, so a rare value may not be listed."}</p>
+    ${groups.map(([t, xs]) => `<h2>${TYPE_LABEL[t]}s <span class="count">${xs.length}</span></h2><div class="panel" style="padding:6px 14px">${xs.slice(0, 100).map(e => `<div style="padding:5px 0;border-bottom:1px solid var(--line)"><a href="${href[e.t](e.i)}">${h(e.title)}</a> <span class="sub">${h(e.sub)}</span>${hitLine(e)}</div>`).join("")}${xs.length > 100 ? `<div class="hint">…and ${xs.length - 100} more; add another word to narrow it down.</div>` : ""}</div>`).join("")}`;
 }
 function pageHelp() {
   return `<h1>How to read this</h1><p class="lede">Everything here was read from Adobe Experience Platform (${h(M.label)}) by the Data Dictionary. It shows what data exists, how good it is, and what uses it. Nothing here changes anything in Adobe.</p>
@@ -1353,7 +1401,8 @@ function pageHelp() {
    <div class="panel"><h3 style="margin-top:0">A field's three numbers</h3>
     <p><b>Filled in</b>: out of a recent sample of records, the share that had the field. 0% can mean the field is new or unused.</p>
     <p><b>Have we got it? (months)</b>: how many months of unbroken data we hold, read month by month from the data lake.</p>
-    <p><b>In Profile now (days)</b>: how far back an audience can look. Audiences read Profile, not the data lake, and Profile keeps each event dataset for a set number of days.</p></div>
+    <p><b>In Profile now (days)</b>: how far back an audience can look. Audiences read Profile, not the data lake, and Profile keeps each event dataset for a set number of days.</p>
+    <p><b>Record data is different.</b> Profile records and lookups (products, stores) have no dates: each row is the current version of one thing, updated in place. Their fields show how many records are held and whether audiences can use them, not months or days. A 0% there means none of the sampled records had it – on a big table it may still be on a few.</p></div>
    <div class="panel"><h3 style="margin-top:0">The month-by-month strip</h3>${strip([null, 0, "?", 40, 75, 100])}${STRIP_LEGEND}
     <p style="margin-top:10px">A <b>“?”</b> month means data arrived but couldn't be read from the data lake – usually because it went straight into Profile, or the lake keeps only empty placeholder files for it. It is <b>not</b> the same as “no data”. To check by hand, open the field and use <b>SQL to check it yourself</b>.</p></div>
   </div>
@@ -1454,6 +1503,16 @@ if (new URLSearchParams(location.search).has("selftest")) {
       route(); drawLineage();
       if (/^Not found/.test((app.querySelector("h1") || {}).textContent || "")) bad.push(p + "  not found");
     } catch (e) { bad.push(p + "  " + e.message); }
+  }
+  /* v0.6.0: a sampled value finds its field in the search and in the Fields filter box */
+  const fv = D.fields.findIndex(f => f.on.some(o => o.top && / \d+%/.test(o.top)) && shown("f", D.fields.indexOf(f)));
+  if (fv >= 0) {
+    const v = String(D.fields[fv].on.find(o => o.top).top).split(" | ")[0].replace(/ (<1|\d+)%$/, "");
+    const words = v.split(/\s+/).slice(0, 2).join(" ");
+    if (!search(words, 5000).some(e => e.t === "f" && e.i === fv)) bad.push(`search for value "${words}" missed its field`);
+    history.replaceState(null, "", "#/fields"); route();
+    const F = FILTERS.find(x => x.id && TABLES[x.id]);
+    if (F) { F.text = words; applyFilter(F.id); if (!TABLES[F.id].rows.includes(D.fields[fv])) bad.push(`Fields filter for value "${words}" missed its field`); }
   }
   document.body.insertAdjacentHTML("beforeend", `<pre id="selftest">SELFTEST ${pages.length} pages, ${bad.length} problems\n${h(bad.slice(0, 40).join("\n"))}</pre>`);
 }

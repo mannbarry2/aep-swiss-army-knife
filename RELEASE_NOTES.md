@@ -1,6 +1,6 @@
 # Data Dictionary release notes
 
-**Last update:** November 13, 2026 · **Latest version:** v3.4.28 · **Script:** [`data_dictionary_v3.py`](data_dictionary_v3.py)
+**Last update:** November 23, 2026 · **Latest version:** v3.4.29 · **Script:** [`data_dictionary_v3.py`](data_dictionary_v3.py)
 
 > [!TIP]
 > Every workbook the Data Dictionary writes carries its version, the commit
@@ -15,6 +15,7 @@
 
 | Release date | Version | Highlights |
 | --- | --- | --- |
+| [November 23, 2026](#november-23-2026) | v3.4.29 | Fields with a fixed list of allowed values flagged; record data shown without dates; the Explorer finds values |
 | [November 13, 2026](#november-13-2026) | v3.4.28 | Every audience's size, created and last-modified dates; one folder per sandbox, every file named for its client and sandbox |
 | [October 26, 2026](#october-26-2026) | v3.4.23 | Lineage in the workbook: where data comes from (Sources) and where every audience goes (Journeys, Destinations, "Where it goes"); one colour scheme with the Explorer, categorical columns as pills |
 | [October 25, 2026](#october-25-2026) | v3.4.20 – v3.4.22 | Field history reads a month's biggest batch first, as it was meant to; SQL to check any field by hand; a workbook tidied for readers outside AEP |
@@ -31,6 +32,46 @@
 | [August 14, 2026](#august-14-2026) | v3.4.0 – v3.4.1 | Complete Profile coverage; credential name gone from the workbook |
 | [August 13, 2026](#august-13-2026) | v3.3.0 | Audiences tab; provenance line; How to Use tab |
 | [Earlier releases](#earlier-releases) | v3.0.0 – v3.2.0 | The baseline; Profile coverage; SQL table names |
+
+---
+
+## November 23, 2026
+
+**Release date: November 23, 2026** · v3.4.29
+
+New features and updates to existing features in the Data Dictionary:
+
+- **Fixed lists of allowed values (enums) flagged:** a field that only accepts the values on a list in its schema now says so, with the list, so a load rejected over a new value can be traced in seconds.
+- **Record data shown as record data:** products, stores and customer records have no dates, so the Explorer no longer shows them a month-by-month history.
+- **Search finds values:** type a store, brand or any value seen in the data, and the Explorer finds the field it is in.
+
+### Fixed lists of allowed values
+
+Early schemas used enums, a fixed list of allowed values, to keep bad data out.
+Adobe rejects any record whose value is not on the list, so a new value (a store
+service nobody added to the list, say) fails at ingestion. A new column,
+**Fixed list of allowed values (enum)**, on every schema tab and on the Field
+Index shows the list for each such field, and the Schemas tab counts them per
+schema. Only enforced lists are flagged; display labels (`meta:enum`) are not.
+The Explorer (v0.6.0) marks these fields *Fixed list*, explains on the field's
+page what happens to other values, and finds them when you type "fixed list" in
+any filter box.
+
+### Record data and time-series data
+
+The Schemas tab has a new **Record or time-series** column, read from the
+schema itself rather than guessed from its class (a custom class can be either).
+In the Explorer, a field of record data now shows how many records are held and
+whether audiences can use it, in place of months of history and days in
+Profile, which only mean something for events. A 0% on a big record table says
+that only a sample was read, so it may still be on a few records.
+
+### Search finds values
+
+The Explorer's search, and every filter box, now also look in each field's most
+common values. A result found through a value shows it ("Value seen: …"), and a
+plural finds its singular ("gardens" finds "Garden"). Values come from a sample
+of records, so a rare value may not be listed.
 
 ---
 
