@@ -75,7 +75,7 @@ MAX_DAYS = 90             # Adobe allows at most 3 months per request
 PAGE = 1000               # Adobe's maximum page size
 
 
-class AccessDenied(RuntimeError):
+class AccessDenied(Exception):
     pass
 
 
@@ -196,8 +196,20 @@ def main() -> int:
     label = output_paths.client_label(client) if client else credential_loader.client_label(conf, service)
     print(f"{SCRIPT_NAME} v{SCRIPT_VERSION} ({SCRIPT_DATE})  by {SCRIPT_AUTHOR}")
     token = ul.authenticate(conf)
+    # An API-only (server-to-server) credential can't use Adobe's discovery call
+    # (it answers 500, "getGlobalCompanyId() is null"), so the company id can be
+    # given: --company-id=<id>, or AA_GLOBAL_COMPANY_ID. Analytics shows it under
+    # Admin > Company Settings > API Access. It names the client: never commit it.
+    given = (next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--company-id=")), "")
+             or os.environ.get("AA_GLOBAL_COMPANY_ID", "")).strip()
     try:
-        comps = companies(token, conf)
+        comps = ([{"globalCompanyId": given, "companyName": "(given on the command line)"}]
+                 if given else companies(token, conf))
+    except RuntimeError as e:
+        print(f"\nAdobe could not say which Analytics company this credential belongs to ({e}).\n"
+              "Give it: --company-id=<Global Company ID> (Analytics: Admin > Company Settings > "
+              "API Access). Nothing was written.")
+        return 2
     except AccessDenied as e:
         print(f"\nAdobe Analytics refused this credential: {e}\n"
               "The credential's Developer Console project needs the Adobe Analytics API "
