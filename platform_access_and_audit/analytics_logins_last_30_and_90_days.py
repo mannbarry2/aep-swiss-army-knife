@@ -64,7 +64,7 @@ from platform_access_and_audit.external_access_entitlement_and_usage_audit impor
     install_readonly_guard)
 
 SCRIPT_NAME = "analytics_logins_last_30_and_90_days.py"
-SCRIPT_VERSION = "0.2.2"
+SCRIPT_VERSION = "0.3.0"
 SCRIPT_DATE = "2026-11-23"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
@@ -217,17 +217,22 @@ def companies(token: str, conf: dict) -> list[dict]:
             if c.get("globalCompanyId")]
 
 
-def logins(token: str, conf: dict, company: str, start: datetime, end: datetime) -> list[dict]:
-    """Every successful login between start and end, all pages."""
+def logins(token: str, conf: dict, company: str, start: datetime, end: datetime,
+           event_type: str | None = LOGIN_OK) -> list[dict]:
+    """Every successful login between start and end, all pages; event_type=None
+    gives the whole usage log (every event Adobe records)."""
     out, page = [], 0
     fmt = "%Y-%m-%dT%H:%M:%S-00"
     while True:
-        q = urllib.parse.urlencode({"startDate": start.strftime(fmt), "endDate": end.strftime(fmt),
-                                    "eventType": LOGIN_OK, "limit": PAGE, "page": page})
+        params = {"startDate": start.strftime(fmt), "endDate": end.strftime(fmt),
+                  "limit": PAGE, "page": page}
+        if event_type:
+            params["eventType"] = event_type
+        q = urllib.parse.urlencode(params)
         data = get(token, conf, f"{AA}/api/{company}/auditlogs/usage?{q}", company)
         rows = data.get("content") or []
         out.extend(rows)
-        print(f"  usage log page {page}: {len(rows)} logins "
+        print(f"  usage log page {page}: {len(rows)} {'logins' if event_type else 'events'} "
               f"(of {data.get('totalElements', '?')})", flush=True)
         if data.get("lastPage", True) or not rows:
             return out
@@ -290,6 +295,33 @@ def build_rows(events: list[dict], roster: list[dict] | None, now: datetime,
                      "Logged in" if p["n30"] else ("Not in 30 days" if p["n90"] else f"No login in {days} days")])
     rows.sort(key=lambda r: (-r[4], -r[3], r[1]))
     return rows
+
+
+def write_usage_log(token, conf, label, cid, start, now, days) -> int:
+    """Adobe's Analytics usage log as Adobe records it: every event, every field."""
+    from collections import Counter
+    events = logins(token, conf, cid, start, now, event_type=None)
+    rows = sorted(([when(e.get("dateCreated")), (e.get("login") or "").strip().lower(),
+                    e.get("eventType") or "", e.get("eventDescription") or "",
+                    e.get("ipAddress") or "", e.get("rsid") or ""]
+                   for e in events if when(e.get("dateCreated"))), key=lambda r: r[0], reverse=True)
+    kinds = Counter(r[3] for r in rows)
+    book = Book(title=f"Adobe Analytics usage log – {label}",
+                subtitle=f"Everything Adobe Analytics recorded, {start:%Y-%m-%d} to {now:%Y-%m-%d} (UTC)",
+                generator=f"{SCRIPT_NAME} v{SCRIPT_VERSION}")
+    book.sheet("Summary", cols=["Event", "Count"], rows=[[k, v] for k, v in kinds.most_common()],
+               widths=[60, 12], number_formats={2: "#,##0"},
+               facts=[("Events", f"{len(rows):,}"), ("People", f"{len({r[1] for r in rows if r[1]}):,}"),
+                      ("Window", f"last {days} days, to {now:%Y-%m-%d %H:%M} UTC"),
+                      ("Source", "Adobe Analytics usage log (Analytics 2.0 API, auditlogs/usage), unfiltered")])
+    book.sheet("Usage log", cols=["When (UTC)", "Login", "Event type", "Event", "IP address", "Report suite"],
+               rows=[[r[0].replace(tzinfo=None)] + r[1:] for r in rows],
+               widths=[18, 40, 10, 50, 16, 22], number_formats={1: "yyyy-mm-dd hh:mm:ss"},
+               note=f"Every event in Adobe's Analytics usage log, newest first ({len(rows):,} events).")
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = book.save(OUTPUT_DIR / f"Adobe Analytics usage log - last {days} days - {label} - {now:%Y-%m-%d}.xlsx")
+    print(f"\n{len(rows):,} events.\nwritten: {path}")
+    return 0
 
 
 def write_cull_list(token, conf, label, events, roster, now, start, days) -> int:
@@ -419,6 +451,8 @@ def main() -> int:
         roster_note = f"Could not list Analytics users ({e}); only people who logged in are shown."
         print("  " + roster_note)
 
+    if "--usage-log" in sys.argv:
+        return write_usage_log(token, conf, label, cid, start, now, days)
     if "--cull-list" in sys.argv:
         return write_cull_list(token, conf, label, events, roster, now, start, days)
 
