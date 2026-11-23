@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -63,7 +64,7 @@ from platform_access_and_audit.external_access_entitlement_and_usage_audit impor
     install_readonly_guard)
 
 SCRIPT_NAME = "analytics_logins_last_30_and_90_days.py"
-SCRIPT_VERSION = "0.1.1"
+SCRIPT_VERSION = "0.2.0"
 SCRIPT_DATE = "2026-11-23"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
@@ -77,6 +78,98 @@ PAGE = 1000               # Adobe's maximum page size
 
 class AccessDenied(Exception):
     pass
+
+
+# ---- Cull list (v0.2.0) -------------------------------------------------------
+# The Analytics admin can remove a person's Analytics rights but not delete them
+# from the Admin Console, so accounts that can no longer log in pile up beside
+# the ones nobody uses. --cull-list joins three lists -- who logged in (usage
+# log), the Analytics user list, and the Admin Console (IMS) roster -- and marks
+# each person Cull Yes / No / Check with a plain reason.
+ANALYTICS_PRODUCT = re.compile(r"\banalytics\b", re.I)
+NOT_ANALYTICS = re.compile(r"customer journey analytics|\bcja\b", re.I)
+
+
+def analytics_profiles(groups: list[dict]) -> set[str]:
+    """Names of the Admin Console product profiles that grant Adobe Analytics
+    (not Customer Journey Analytics, which is a different product)."""
+    out = set()
+    for g in groups:
+        both = f"{g.get('productName') or ''} {g.get('groupName') or ''}"
+        if g.get("productName") and ANALYTICS_PRODUCT.search(g["productName"]) \
+                and not NOT_ANALYTICS.search(both):
+            out.add(g.get("groupName") or "")
+    return out - {""}
+
+
+def cull_rows(events: list[dict], aa_users: list[dict], ims_users: list[dict],
+              ims_groups: list[dict], now: datetime, days: int = MAX_DAYS) -> list[list]:
+    """One row per person who holds Analytics in either list:
+    [Cull, Cull reason, Name, Email, Logins in window, Last login, Days since,
+     Disabled in Analytics, Admin Console account, Analytics profiles held,
+     Other Adobe access]."""
+    aa_prof = analytics_profiles(ims_groups)
+    logins = defaultdict(lambda: [0, None])
+    for e in events:
+        who, t = (e.get("login") or "").strip().lower(), when(e.get("dateCreated"))
+        if who and t:
+            logins[who][0] += 1
+            logins[who][1] = max(filter(None, (logins[who][1], t)))
+    ims = {}
+    for u in ims_users:
+        for k in (u.get("email"), u.get("username")):
+            if k:
+                ims[k.strip().lower()] = u
+    people = {}
+    for u in aa_users:
+        k = (u.get("login") or u.get("email") or "").strip().lower()
+        if k:
+            people[k] = {"aa": u}
+        em = (u.get("email") or "").strip().lower()
+        if em and em != k:
+            people[k]["alt"] = em
+    for k, u in ims.items():            # Analytics in the Admin Console, never set up in Analytics
+        if set(u.get("groups") or []) & aa_prof and k == (u.get("email") or "").strip().lower():
+            if not any(k in (p, v.get("alt")) for p, v in people.items()):
+                people[k] = {"aa": None}
+    rows = []
+    for k, v in people.items():
+        aa = v["aa"] or {}
+        email = (aa.get("email") or (k if "@" in k else "")).strip().lower()
+        n, last = logins.get(k) or logins.get(email) or [0, None]
+        iu = ims.get(email) or ims.get(k)
+        held = sorted(set((iu or {}).get("groups") or []) & aa_prof)
+        other = sorted(set((iu or {}).get("groups") or []) - aa_prof)
+        disabled = bool(aa.get("disabled"))
+        active = bool(iu) and str(iu.get("status", "active")).lower() == "active"
+        tech = "techacct" in k or "techacct" in email
+        if tech:
+            cull, why = "Check", "API (technical) account – check with its owner"
+        elif n:
+            cull, why = "No", f"Logged in {n} time{'s' if n != 1 else ''} in the last {days} days"
+        elif disabled:
+            cull, why = "Yes", "Disabled in Analytics – cannot log in"
+        elif iu is None:
+            cull, why = "Yes", "No Adobe account in the Admin Console – cannot log in"
+        elif not active:
+            cull, why = "Yes", "Adobe account disabled in the Admin Console – cannot log in"
+        elif not held:
+            cull, why = "Yes", "Analytics rights removed (no Analytics product profile) – cannot log in"
+        elif not v["aa"]:
+            cull, why = "Yes", f"Has Analytics rights but has never been set up in Analytics; no login in {days} days"
+        else:
+            cull, why = "Yes", f"No login in {days} days"
+        name = aa.get("fullName") or " ".join(x for x in (aa.get("firstName"), aa.get("lastName")) if x) \
+            or " ".join(x for x in ((iu or {}).get("firstname"), (iu or {}).get("lastname")) if x)
+        rows.append([cull, why, name, email or k, n,
+                     last.replace(tzinfo=None) if last else None,
+                     (now - last).days if last else None,
+                     "Yes" if disabled else ("No" if v["aa"] else "Not in Analytics"),
+                     ("Active" if active else "Disabled") if iu else "Not found",
+                     ", ".join(held), ", ".join(other)])
+    order = {"Yes": 0, "Check": 1, "No": 2}
+    rows.sort(key=lambda r: (order[r[0]], r[1], r[3]))
+    return rows
 
 
 def get(token: str, conf: dict, url: str, company: str = "") -> dict:
@@ -182,6 +275,58 @@ def build_rows(events: list[dict], roster: list[dict] | None, now: datetime,
     return rows
 
 
+def write_cull_list(token, conf, label, events, roster, now, start, days) -> int:
+    from platform_access_and_audit.external_access_entitlement_and_usage_audit import fetch_roster
+    if roster is None:
+        print("The cull list needs the Analytics user list, which could not be read. Nothing was written.")
+        return 2
+    try:
+        ims_users, ims_groups = fetch_roster(token, conf)
+    except RuntimeError as e:
+        print(f"The Admin Console could not be read ({e}). Nothing was written.")
+        return 2
+    print(f"  Admin Console: {len(ims_users)} accounts, {len(analytics_profiles(ims_groups))} Analytics product profiles")
+    rows = cull_rows(events, roster, ims_users, ims_groups, now, days)
+    from collections import Counter
+    by = Counter((r[0], r[1].split(" – ")[0] if r[0] != "No" else "Logged in") for r in rows)
+    n = Counter(r[0] for r in rows)
+    book = Book(title=f"Adobe Analytics cull list – {label}",
+                subtitle=f"Everyone with Adobe Analytics, and whether to remove them. Logins "
+                         f"{start:%Y-%m-%d} to {now:%Y-%m-%d} (UTC).",
+                generator=f"{SCRIPT_NAME} v{SCRIPT_VERSION}")
+    facts = [("People with Analytics (either list)", f"{len(rows):,}"),
+             ("Cull: Yes", f"{n['Yes']:,}"),
+             ("Cull: Check (API accounts)", f"{n['Check']:,}"),
+             ("Cull: No (logged in)", f"{n['No']:,}")]
+    facts += [(f"   {c}: {why}", f"{k:,}") for (c, why), k in sorted(by.items(), key=lambda x: -x[1])
+              if c == "Yes"]
+    facts += [("Window", f"last {days} days, to {now:%Y-%m-%d %H:%M} UTC"),
+              ("Where from", "Analytics usage log (successful logins), the Analytics user list, and "
+                             "the Admin Console user list and product profiles"),
+              ("Limits", f"Web logins only (Excel add-in and mobile app logins are not counted). "
+                         f"'No login' means none in the last {days} days, not never."),
+              ("Other Adobe access", "The last column lists everything else the person holds. "
+                                     "Removing someone from the Admin Console removes that too; "
+                                     "removing only their Analytics profiles does not.")]
+    book.sheet("Summary", cols=["", ""], rows=[], facts=facts, widths=[60, 90])
+    book.sheet("Cull list",
+               cols=["Cull", "Cull reason", "Name", "Email", f"Logins, last {days} days",
+                     "Last login (UTC)", "Days since last login", "Disabled in Analytics",
+                     "Admin Console account", "Analytics product profiles held",
+                     "Other Adobe access (product profiles and groups)"],
+               rows=rows, widths=[8, 58, 28, 38, 12, 18, 12, 14, 14, 46, 60],
+               number_formats={5: "#,##0", 6: "yyyy-mm-dd hh:mm", 7: "#,##0"},
+               red_when={1: "Yes"},
+               note="One row per person. Cull = Yes first, grouped by reason.")
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = book.save(OUTPUT_DIR / f"Adobe Analytics cull list - last {days} days - {label} - {now:%Y-%m-%d}.xlsx")
+    print(f"\nCull Yes {n['Yes']}, Check {n['Check']}, No {n['No']}.")
+    for (c, why), k in sorted(by.items(), key=lambda x: -x[1]):
+        print(f"  {c:5} {k:5}  {why}")
+    print(f"written: {path}")
+    return 0
+
+
 def main() -> int:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     days = min(MAX_DAYS, int(next((a.split("=", 1)[1] for a in sys.argv[1:]
@@ -244,6 +389,9 @@ def main() -> int:
     except (AccessDenied, RuntimeError) as e:
         roster_note = f"Could not list Analytics users ({e}); only people who logged in are shown."
         print("  " + roster_note)
+
+    if "--cull-list" in sys.argv:
+        return write_cull_list(token, conf, label, events, roster, now, start, days)
 
     rows = build_rows(events, roster, now, days)
     n30 = sum(1 for r in rows if r[3])

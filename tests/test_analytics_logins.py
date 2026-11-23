@@ -33,5 +33,27 @@ check("disabled flag carried", rows["cat@acme.example"][7] == "Yes")
 check("blank logins and missing dates ignored", "" not in rows and rows.get("x@acme.example", [None] * 5)[4] in (None,))
 check("busiest first", list(rows)[0] == "ann@acme.example", list(rows))
 check("no roster: only the people who logged in", len(al.build_rows(events, None, now)) == 2)
+
+# Cull list (v0.2.0): who to remove, and why
+groups = [{"groupName": "AA - Analysts", "productName": "Adobe Analytics"},
+          {"groupName": "CJA users", "productName": "Customer Journey Analytics"},
+          {"groupName": "AEP users", "productName": "Adobe Experience Platform"}]
+check("Analytics profiles exclude CJA", al.analytics_profiles(groups) == {"AA - Analysts"})
+ims = [{"email": "ann@acme.example", "status": "active", "groups": ["AA - Analysts"]},
+       {"email": "bob@acme.example", "status": "active", "groups": ["AA - Analysts", "AEP users"]},
+       {"email": "dan@acme.example", "status": "active", "groups": ["AEP users"]},
+       {"email": "eve@acme.example", "status": "active", "groups": ["AA - Analysts"]}]
+aa = roster + [{"login": "dan@acme.example", "email": "dan@acme.example"},
+               {"login": "fred@acme.example", "email": "fred@acme.example"},
+               {"login": "x@techacct.adobe.com", "email": "x@techacct.adobe.com"}]
+cull = {r[3]: r for r in al.cull_rows(events, aa, ims, groups, now)}
+check("logged in: keep", cull["ann@acme.example"][0] == "No", cull["ann@acme.example"][:2])
+check("disabled in Analytics: cull", cull["cat@acme.example"][1].startswith("Disabled in Analytics"), cull["cat@acme.example"][:2])
+check("rights removed: cull", cull["dan@acme.example"][1].startswith("Analytics rights removed"), cull["dan@acme.example"][:2])
+check("no Admin Console account: cull", cull["fred@acme.example"][1].startswith("No Adobe account"), cull["fred@acme.example"][:2])
+check("profile but never set up in Analytics: cull", "never been set up" in cull["eve@acme.example"][1], cull["eve@acme.example"][:2])
+check("API account: check", cull["x@techacct.adobe.com"][0] == "Check")
+check("other access listed", cull["bob@acme.example"][10] == "AEP users", cull["bob@acme.example"][9:])
+check("cull Yes rows first", list(cull.values())[0][0] == "Yes")
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
