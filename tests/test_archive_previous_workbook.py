@@ -46,5 +46,16 @@ if sys.platform == "win32":
     stuck = dd._archive_previous_waiting(live, "Acme", wait=2, poll=1)
     fh2.close()
     check("still open after the wait: reported as stuck, not lost", stuck == [third] and third.exists(), stuck)
+    third.unlink()
+
+# v3.4.31: a workbook from before 2026-11-13 is named by the sandbox, not its title.
+dd.SANDBOX_TITLES = {"roi-prod": "Acme ROI Prod"}
+legacy = live / "Data Dictionary - roi-prod - 2026-11-19.xlsx"
+legacy.write_bytes(b"old name")
+other = live / "Data Dictionary - uk-prod - 2026-11-19.xlsx"
+other.write_bytes(b"another sandbox")
+stuck = dd._archive_previous_waiting(live, "Acme ROI Prod", wait=2, poll=1)
+check("an old sandbox-named workbook is archived too; another sandbox's is not",
+      not stuck and not legacy.exists() and (arch / legacy.name).exists() and other.exists())
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

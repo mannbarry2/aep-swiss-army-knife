@@ -1,6 +1,6 @@
 # Data Dictionary release notes
 
-**Last update:** November 24, 2026 · **Latest version:** v3.4.30 · **Script:** [`data_dictionary_v3.py`](data_dictionary_v3.py)
+**Last update:** November 24, 2026 · **Latest version:** v3.4.31 · **Script:** [`data_dictionary_v3.py`](data_dictionary_v3.py)
 
 > [!TIP]
 > Every workbook the Data Dictionary writes carries its version, the commit
@@ -15,7 +15,7 @@
 
 | Release date | Version | Highlights |
 | --- | --- | --- |
-| [November 24, 2026](#november-24-2026) | v3.4.30 | SQL to check a field runs, one table at a time; no false 0% on weekly lookups; report a data problem by email from the Explorer; one dictionary in the folder |
+| [November 24, 2026](#november-24-2026) | v3.4.30 – v3.4.31 | SQL to check a field runs, one table at a time; no false 0% on weekly lookups; report a data problem by email from the Explorer; one dictionary in the folder |
 | [November 23, 2026](#november-23-2026) | v3.4.29 | Fields with a fixed list of allowed values flagged; record data shown without dates; the Explorer finds values |
 | [November 13, 2026](#november-13-2026) | v3.4.28 | Every audience's size, created and last-modified dates; one folder per sandbox, every file named for its client and sandbox |
 | [October 26, 2026](#october-26-2026) | v3.4.23 | Lineage in the workbook: where data comes from (Sources) and where every audience goes (Journeys, Destinations, "Where it goes"); one colour scheme with the Explorer, categorical columns as pills |
@@ -38,7 +38,7 @@
 
 ## November 24, 2026
 
-**Release date: November 24, 2026** · v3.4.30
+**Release date: November 24, 2026** · v3.4.30 – v3.4.31
 
 Fixes and new features in the Data Dictionary and the Explorer (v0.7.0):
 
@@ -46,6 +46,7 @@ Fixes and new features in the Data Dictionary and the Explorer (v0.7.0):
 - **No more false 0% on lookups:** a lookup reloaded every week is read from its newest load, and a field is measured only on the tables that actually have it.
 - **Report a problem:** every field page in the Explorer can email the details of a data problem, SQL included, to whoever triages them.
 - **One dictionary in the folder:** a second run on the same day archives the first, and a workbook left open in Excel is waited for rather than left beside the new one.
+- **Older workbooks archived too (v3.4.31):** a workbook from before November 13, named by the sandbox (`roi-prod`) rather than its title, is now archived like any other instead of staying beside the new one.
 
 ### SQL to check it, one table at a time
 

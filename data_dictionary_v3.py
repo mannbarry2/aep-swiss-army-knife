@@ -410,7 +410,7 @@ from data_dictionary_explorer_and_audience_tools import system_times
 # Constants
 # ----------------------------------------------------------------------------
 SCRIPT_NAME    = "data_dictionary_v3"
-SCRIPT_VERSION = "3.4.30"
+SCRIPT_VERSION = "3.4.31"
 SCRIPT_DATE    = "2026-11-24"
 SCRIPT_AUTHOR  = "Barry Mann (barrymann.com)"
 AUTHOR_SITE     = "https://barrymann.com"
@@ -3587,7 +3587,11 @@ def _archive_previous(out_dir: Path, safe_client: str,
         prev = sorted(set(out_dir.glob(f"audiences_pql_{safe_client}_*.jsonl"))
                       | set(out_dir.glob(f"Audience rules (PQL) - {title} - *.jsonl")))
     else:
-        prev = sorted(out_dir.glob(f"Data Dictionary - {safe_client} - *.xlsx"))
+        # v3.4.31: workbooks from before 2026-11-13 are named by the sandbox
+        # ('roi-prod'), newer ones by its title ('Acme ROI Prod'); both must go,
+        # or the live folder ends up holding two dictionaries.
+        names = {safe_client} | {n for n, t in SANDBOX_TITLES.items() if n and t == safe_client}
+        prev = sorted({p for n in names for p in out_dir.glob(f"Data Dictionary - {n} - *.xlsx")})
     if not prev:
         return 0
     arch = ARCHIVE_DIR
