@@ -23,6 +23,9 @@ Usage:
     python data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py --sandbox=roi-prod
     python data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py --sandbox=prod --client=<client>
     python data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py --workbook="...xlsx" [--pql="...jsonl"] [--out="...html"]
+    add --report-to=<email> (or set DD_REPORT_TO) for a 'Report a problem with this
+    data' button on every field: an email with the field, its tables, what the page
+    shows and the SQL to paste into Query Service, for triage.
 The newest "Data Dictionary - <sandbox> - *.xlsx" in any client's data_dictionary
 folder is used (toolkit_internals/output_paths.py); --client= picks one when two
 clients have the sandbox. In a client folder the page goes to
@@ -46,8 +49,8 @@ from data_dictionary_explorer_and_audience_tools import dictionary_colours as co
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.6.0"
-SCRIPT_DATE = "2026-11-23"
+SCRIPT_VERSION = "0.7.0"
+SCRIPT_DATE = "2026-11-24"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
 RAW_PQL_MAX = 60_000        # characters of raw rule kept per audience (the rest is in the PQL file)
@@ -347,7 +350,10 @@ def render_html(model: dict) -> str:
 def archive_previous(folder: Path, sandbox: str, archive: Path,
                      title: str = "", keep: Path | None = None) -> None:
     """Older Explorer pages for this sandbox go to the archive, so the folder
-    holds only the newest. A page open in a browser still moves on Windows."""
+    holds only the newest. A page open in a browser still moves on Windows.
+    v0.7.0: an earlier page of the SAME day (same name as the one about to be
+    written) is archived too, as '... (2).html', not overwritten -- pass
+    keep= only to spare a page that must stay."""
     # The sandbox's name ('roi-prod') or its full title ('Acme ROI Prod'): pages
     # are named by title since 2026-11-13, and either must leave the folder.
     labels = {sandbox, *([title] if title else [])}
@@ -397,15 +403,22 @@ def main():
     out_dir = v2["explorer"] if v2 else (base / "data_dictionary_explorer" if split else wb_path.parent)
     out = Path(opt("out")) if opt("out") else out_dir / wb_path.name.replace(
         "Data Dictionary - ", "Data Dictionary Explorer - ", 1).replace(".xlsx", ".html")
-    if not opt("out"):
-        archive_previous(out_dir, opt("sandbox") or sandbox, v2["archive"] if v2 else base / "archive",
-                         title=m.group(1) if m else "", keep=out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    # Report a problem (v0.7.0): the triage address comes from the command line
+    # or the environment, never from the code -- it names the client.
+    report_to = (opt("report-to") or os.environ.get("DD_REPORT_TO") or "").strip()
+    if report_to and not re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+", report_to):
+        sys.exit(f"--report-to={report_to!r} is not one email address.")
 
     print(f"{SCRIPT_NAME} v{SCRIPT_VERSION} ({SCRIPT_DATE})  by {SCRIPT_AUTHOR}")
     print(f"workbook {wb_path.name}  |  PQL {pql_path.name if pql_path and pql_path.exists() else '(none)'}")
     model = build_model(read_workbook(wb_path), read_pql(pql_path), wb_path.name, opt("label", ""))
+    model.setdefault("meta", {})["reportTo"] = report_to
+    print(f"report a problem: {'emails ' + report_to if report_to else 'off (no --report-to / DD_REPORT_TO)'}")
     page = render_html(model)
+    if not opt("out"):      # only once the new page is built: never leave the folder empty
+        archive_previous(out_dir, opt("sandbox") or sandbox, v2["archive"] if v2 else base / "archive",
+                         title=m.group(1) if m else "")
     out.write_text(page, encoding="utf-8")
     linked = sum(1 for a in model["audiences"] if a["f"])
     print(f"{len(model['schemas'])} schemas, {len(model['datasets'])} datasets, {len(model['fields'])} fields, "
@@ -488,7 +501,8 @@ h1{font-size:26px;margin:4px 0 6px;line-height:1.25} h2{font-size:18px;margin:30
 .RED{background:var(--p-red-bg);color:var(--p-red)} .AMBER{background:var(--p-amber-bg);color:var(--p-amber)} .GREEN{background:var(--p-green-bg);color:var(--p-green)} .GREY{background:var(--p-grey-bg);color:var(--p-grey)}
 .say{font-size:16px;margin:10px 0;max-width:900px} .say b{font-weight:600}
 .big{font-size:28px;font-weight:700;line-height:1} .big small{font-size:14px;font-weight:400;color:var(--muted)}
-.copyrow{display:flex;gap:8px;align-items:flex-start}
+.copyrow{display:flex;gap:8px;align-items:flex-start} .copyrow+.copyrow,.sqlnot{margin-top:8px}
+.report{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px} .report a{font-size:13px;border:1px solid #C55A11;color:#C55A11;border-radius:6px;padding:5px 10px;text-decoration:none;font-weight:600} .report a:hover{background:#C55A11;color:#fff}
 pre.code{flex:1;min-width:0;overflow-wrap:anywhere;margin:0;background:var(--code-bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;white-space:pre-wrap;word-break:break-word;font:12.5px/1.45 var(--mono);max-height:340px;overflow:auto}
 #theme,#aa{white-space:nowrap} #aa.on{background:var(--p-neutral-bg);color:var(--p-neutral);font-weight:700}
 button{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;padding:5px 10px;cursor:pointer} button:hover{border-color:var(--accent);color:var(--accent)}
@@ -1020,6 +1034,50 @@ function recordPanel(o, s) {
     <div><div class="sub">Can audiences use it?</div><div class="big">${s.profile ? "Yes" : "No"}</div><div class="sub">${s.profile ? "Audiences can be built from it." : "It is used for reports, not audiences."}</div></div>
   </div>`;
 }
+/* SQL to check it (v0.7.0): the workbook holds one query per table, separated by a
+   blank line; a table without the field is one line, "-- <dataset>: field not in this table". */
+const SQL_NOT_IN = /^-- (.*): field not in this table$/;
+const sqlParts = sql => String(sql || "").split(/\r?\n\s*\r?\n/).map(p => p.trim()).filter(Boolean);
+function sqlBlocks(sql) {
+  const parts = sqlParts(sql);
+  if (!parts.length) return "";
+  return `<details><summary>SQL to check it yourself (paste into Query Service)</summary>${parts.map(p => SQL_NOT_IN.test(p)
+    ? `<p class="sub sqlnot">${h(p.match(SQL_NOT_IN)[1])}: <b>field not in this table</b></p>`
+    : `<div class="copyrow"><pre class="code">${h(p)}</pre>${copyBtn(p)}</div>`).join("")}</details>`;
+}
+/* Report a problem (v0.7.0): an email to the triage address given at build time
+   (--report-to), with everything needed to see the problem again: the field, its
+   schema and tables, what this page shows, and the SQL to paste into Query Service.
+   Mail apps cut long links short, so the SQL is trimmed to fit; "Copy" puts the
+   full details on the clipboard for Teams or a mail app that doesn't open. */
+function reportText(f, o, s, slim) {
+  const ds = s.ds.map(d => D.datasets[d]).map(d => `${d.name}${d.table ? ` (table ${d.table})` : ""}`);
+  const top = String(o.top || "").split(" | ").filter(Boolean);
+  const queries = sqlParts(o.sql).filter(p => !SQL_NOT_IN.test(p));
+  const notIn = sqlParts(o.sql).filter(p => SQL_NOT_IN.test(p)).map(p => p.match(SQL_NOT_IN)[1]);
+  const sql = slim ? queries.slice(0, 1) : queries;
+  return [
+    "What looks wrong (please describe):", "", "", "",
+    "---- Details for whoever checks it ----",
+    `Field: ${f.path}`, `Name: ${fieldLabel(f)}`, `Schema: ${s.name}`,
+    `Datasets: ${ds.join("; ") || "none"}`,
+    `This page says: filled in ${num(o.cov) === null ? "unknown" : fmt(o.cov, 0) + "%"}`
+      + (top.length ? `; most common values: ${top.slice(0, slim ? 3 : 10).join(" | ")}` : ""),
+    ...(notIn.length ? [`Not in these tables: ${notIn.join("; ")}`] : []),
+    `Explorer: ${document.title}, built ${M.built} from ${M.workbook}`,
+    `Page: ${location.href}`, "",
+    "SQL to show it (paste into Query Service):", "",
+    ...(sql.length ? sql.flatMap(q => [q, ""]) : ["(no SQL for this field)"]),
+    ...(slim && queries.length > 1 ? [`(${queries.length - 1} more query in the Explorer page above)`] : [])].join("\r\n");
+}
+function reportBox(f, o, s) {
+  if (!M.reportTo) return "";
+  const subject = encodeURIComponent(`Data problem: ${f.path} (${s.name})`);
+  const link = text => `mailto:${M.reportTo}?subject=${subject}&body=${encodeURIComponent(text)}`;
+  let href = link(reportText(f, o, s, false));
+  if (href.length > 1900) href = link(reportText(f, o, s, true)).slice(0, 1900).replace(/%[0-9A-F]?$/i, "");
+  return `<div class="report"><a href="${h(href)}">Report a problem with this data</a>${copyBtn(reportText(f, o, s, false))}<span class="sub">Opens an email with the details filled in. Say what looks wrong and send it.</span></div>`;
+}
 function pageField(i) {
   const f = D.fields[i];
   const schemaIdx = uniq(visOn(f).map(o => o.s));
@@ -1067,7 +1125,8 @@ function pageField(i) {
         <div><div class="sub">In Profile now</div><div class="big">${num(o.pdays) === null ? (o.pdays ? h(o.pdays) : "–") : fmt(o.pdays, 0)} <small>days</small></div><div class="sub">${h(o.pdet || "")}</div></div>
       </div>
       <h3>Month by month</h3>${strip(o.hist)}${STRIP_LEGEND}`}
-      ${o.sql ? `<details><summary>SQL to check it yourself (paste into Query Service)</summary><div class="copyrow"><pre class="code">${h(o.sql)}</pre>${copyBtn(o.sql)}</div></details>` : ""}
+      ${sqlBlocks(o.sql)}
+      ${reportBox(f, o, s)}
     </div>`).join("")}
     <h2 id="f-aud">Audiences that read this field</h2>
     ${aud.length ? table("t-faud", audCols(), aud.map(a => D.audiences[a]), {sort: 4, dir: -1}) : '<p class="sub">None.</p>'}`;

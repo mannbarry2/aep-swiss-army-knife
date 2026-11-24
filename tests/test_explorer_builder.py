@@ -72,6 +72,18 @@ check("Adobe Analytics hidden by default, with a switch", 'let SHOW_AA = false;'
 check("field lists show the top values, from the workbook column",
       'label: "Most common"' in page and "topValues(pick(f).top, 3)" in page)
 
+# v0.7.0: the page's script must parse -- a duplicate 'const' blanked the whole
+# Explorer once. Checked with node when it is installed.
+import re, shutil, subprocess, tempfile  # noqa: E402
+script = max(re.findall(r"<script(?![^>]*application/json)[^>]*>(.*?)</script>", page, re.S), key=len)
+if shutil.which("node"):
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:
+        fh.write(script)
+    ok = subprocess.run(["node", "--check", fh.name], capture_output=True, text=True)
+    check("the page's script parses (node --check)", ok.returncode == 0, ok.stderr[-400:])
+check("per-table SQL boxes and the report button are in the page",
+      "function sqlBlocks(" in script and "function reportBox(" in script and "mailto:" in script)
+
 # Reading the Summary sheet: retention lines and the completeness table.
 wb = Workbook()
 ws = wb.active

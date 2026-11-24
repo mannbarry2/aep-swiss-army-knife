@@ -1,6 +1,6 @@
 # Data Dictionary release notes
 
-**Last update:** November 23, 2026 · **Latest version:** v3.4.29 · **Script:** [`data_dictionary_v3.py`](data_dictionary_v3.py)
+**Last update:** November 24, 2026 · **Latest version:** v3.4.30 · **Script:** [`data_dictionary_v3.py`](data_dictionary_v3.py)
 
 > [!TIP]
 > Every workbook the Data Dictionary writes carries its version, the commit
@@ -15,6 +15,7 @@
 
 | Release date | Version | Highlights |
 | --- | --- | --- |
+| [November 24, 2026](#november-24-2026) | v3.4.30 | SQL to check a field runs, one table at a time; no false 0% on weekly lookups; report a data problem by email from the Explorer; one dictionary in the folder |
 | [November 23, 2026](#november-23-2026) | v3.4.29 | Fields with a fixed list of allowed values flagged; record data shown without dates; the Explorer finds values |
 | [November 13, 2026](#november-13-2026) | v3.4.28 | Every audience's size, created and last-modified dates; one folder per sandbox, every file named for its client and sandbox |
 | [October 26, 2026](#october-26-2026) | v3.4.23 | Lineage in the workbook: where data comes from (Sources) and where every audience goes (Journeys, Destinations, "Where it goes"); one colour scheme with the Explorer, categorical columns as pills |
@@ -32,6 +33,87 @@
 | [August 14, 2026](#august-14-2026) | v3.4.0 – v3.4.1 | Complete Profile coverage; credential name gone from the workbook |
 | [August 13, 2026](#august-13-2026) | v3.3.0 | Audiences tab; provenance line; How to Use tab |
 | [Earlier releases](#earlier-releases) | v3.0.0 – v3.2.0 | The baseline; Profile coverage; SQL table names |
+
+---
+
+## November 24, 2026
+
+**Release date: November 24, 2026** · v3.4.30
+
+Fixes and new features in the Data Dictionary and the Explorer (v0.7.0):
+
+- **SQL that runs:** every field's "SQL to check it" is now one simple query per table, never one query across all of them, and a table that doesn't have the field says so instead.
+- **No more false 0% on lookups:** a lookup reloaded every week is read from its newest load, and a field is measured only on the tables that actually have it.
+- **Report a problem:** every field page in the Explorer can email the details of a data problem, SQL included, to whoever triages them.
+- **One dictionary in the folder:** a second run on the same day archives the first, and a workbook left open in Excel is waited for rather than left beside the new one.
+
+### SQL to check it, one table at a time
+
+Until now, a field held in two or more tables got one query that read them all
+at once (`UNION ALL`). Datasets built on the same schema don't always hold the
+same fields, though: a copy made by a Data Distiller job can carry a single
+field group. Query Service then rejects the whole query with
+`FIELD_NOT_FOUND`, as it did for a buyer hierarchy field in a product lookup.
+Now each table gets its own query, in the shape tested in prod:
+
+```sql
+-- commercialareacode values in acme product lookup dataset
+-- counts per value
+select
+  _acme.buyerhierarchy.commercialareacode as field_value,
+  count(1) as records
+from
+  acme_product_lookup_dataset
+group by
+  _acme.buyerhierarchy.commercialareacode
+order by
+  records desc
+```
+
+The query is all lower case, has no `LIMIT`, and groups by the full field path.
+What each table really holds is read from the data files the coverage pass
+already downloads (Adobe's own record of it, the dataset's observable schema,
+is empty), so a table without the field shows **field not in this table**
+instead of a query that would fail. A table whose files couldn't be read still
+gets its query. Profile fields still ask the default merge policy's Profile
+table. Event fields lose the month-by-month query in favour of the same shape.
+Maps such as `identityMap` get none, as SQL can't group by a map. In the
+workbook the queries sit in one cell, separated by a blank line. In the
+Explorer each has its own Copy button.
+
+### Coverage: the newest load, and only the tables that have the field
+
+A buyer hierarchy field read **0% filled in** although every product had it.
+The cause was in how the sample was chosen: the coverage pass reads the biggest
+batch first, and a lookup reloaded in full every week keeps two near-equal
+loads side by side. Last week's was a little bigger, and it was loaded before
+the field group was added. Record data (lookups, profiles) is now read newest
+batch first. And where a schema has several tables, a field is now measured
+only on the rows from tables whose files carry it: a second table without the
+field used to halve its figure.
+
+### Report a problem with this data
+
+Build the Explorer with `--report-to=<email>` (or set `DD_REPORT_TO`) and
+every field page gets a **Report a problem with this data** button. It opens
+an email with the field, its schema, datasets and tables, what the page shows
+(how often it's filled in, the most common values), the Explorer's date, and
+the SQL to paste into Query Service, so whoever triages it can see the same
+thing. The reader adds what looks wrong and sends it. Mail apps cut long links
+short, so a long email keeps the first query; **Copy** beside the button puts
+the full details on the clipboard. Without an address, there's no button. The
+address isn't kept in the code.
+
+### One dictionary in the folder
+
+The live folder is meant to hold one workbook and one Explorer per sandbox.
+Two runs on one day broke that. The Explorer reused the day's file name and
+overwrote the earlier page, and a workbook still open in Excel couldn't be
+moved, so the new one landed beside it as "(new)". Now the earlier Explorer
+page goes to the archive as "(2)". A workbook that won't move is waited for,
+for up to five minutes, with a message to close it, then archived. If it is
+still open after that, the run ends with a clear warning. The Explorer is
+archived only once the new page is built, so the folder is never left empty.
 
 ---
 

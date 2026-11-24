@@ -410,8 +410,8 @@ from data_dictionary_explorer_and_audience_tools import system_times
 # Constants
 # ----------------------------------------------------------------------------
 SCRIPT_NAME    = "data_dictionary_v3"
-SCRIPT_VERSION = "3.4.29"
-SCRIPT_DATE    = "2026-11-23"
+SCRIPT_VERSION = "3.4.30"
+SCRIPT_DATE    = "2026-11-24"
 SCRIPT_AUTHOR  = "Barry Mann (barrymann.com)"
 AUTHOR_SITE     = "https://barrymann.com"
 AUTHOR_LINKEDIN = "https://www.linkedin.com/in/barrymann/"
@@ -1454,12 +1454,55 @@ def _lake_readable(bid, b):
                 or str(bid).endswith("-INGEST"))
 
 
-def _read_parquet_rows(raw_bytes, limit):
+def _sql_path(path: str) -> str:
+    """A dictionary path as Query Service names it: '[]' dropped, lower case
+    (Spark SQL matches field names whatever their case)."""
+    return path.replace("[]", "").lower()
+
+
+def _arrow_paths(schema) -> set:
+    """Every field path a Parquet file actually carries, in _sql_path form --
+    struct members and the members of arrays of structs included. v3.4.30:
+    datasets on one schema need not share a structure (a Data Distiller copy
+    can hold a single field group), so the SQL and the coverage ask the file."""
+    import pyarrow as pa
+    out = set()
+
+    def walk(t, prefix):
+        while pa.types.is_list(t) or pa.types.is_large_list(t):
+            t = t.value_type
+        if pa.types.is_map(t):
+            out.add(f"{prefix}.*")      # any key: identityMap.ECID[].id is in it
+        elif pa.types.is_struct(t):
+            for i in range(t.num_fields):
+                f = t.field(i)
+                p = f"{prefix}.{f.name.lower()}"
+                out.add(p)
+                walk(f.type, p)
+    for f in schema:
+        out.add(f.name.lower())
+        walk(f.type, f.name.lower())
+    return out
+
+
+def _table_has(paths, path: str) -> bool:
+    """Does a table whose files carry `paths` (_arrow_paths) hold `path`?"""
+    p = _sql_path(path)
+    if p in paths:
+        return True
+    segs = p.split(".")
+    return any(".".join(segs[:i]) + ".*" in paths for i in range(1, len(segs)))
+
+
+def _read_parquet_rows(raw_bytes, limit, paths=None):
     """Parse only up to `limit` rows (row-group streaming) so a million-row
-    file isn't fully materialised into memory just to sample a handful."""
+    file isn't fully materialised into memory just to sample a handful.
+    paths: a set to add the file's field paths to (_arrow_paths)."""
     import pyarrow as pa
     import pyarrow.parquet as pq
     pf = pq.ParquetFile(pa.BufferReader(raw_bytes))
+    if paths is not None:
+        paths |= _arrow_paths(pf.schema_arrow)
     out = []
     for batch in pf.iter_batches(batch_size=max(1, min(limit, 1024))):
         out.extend(batch.to_pylist())
@@ -1533,7 +1576,7 @@ def _list_batch_parquet_files(headers, bid, max_entries=40, meta_timeout=30,
 
 def _download_batch_rows(headers, bid, need, smallest_first=False,
                          file_timeout=75, quiet=False, patient=None,
-                         listing=None):
+                         listing=None, paths=None):
     """Download a SUCCESS batch's Parquet file(s) and return (rows, bytes). Logs
     each physical file it streams (name, size, rows parsed).
 
@@ -1573,7 +1616,7 @@ def _download_batch_rows(headers, bid, need, smallest_first=False,
         raw = http(f"{EXPORT_URL}/files/{fid}?path={urllib.parse.quote(name)}",
                    headers=headers, timeout=file_timeout)[0]
         total_bytes += len(raw)
-        parsed = _read_parquet_rows(raw, need - len(rows))
+        parsed = _read_parquet_rows(raw, need - len(rows), paths)
         rows.extend(parsed)
         log(f"      file {name[:46]} "
             f"{ANSI['dim']}{len(raw)/1024:.0f} KB -> "
@@ -1583,20 +1626,28 @@ def _download_batch_rows(headers, bid, need, smallest_first=False,
 
 
 def sample_schema_rows(token, conf, sandbox, dsids, target, max_batches=12,
-                       smallest_first=False, file_timeout=75):
+                       smallest_first=False, file_timeout=75, newest_first=False):
     """Pull up to `target` real records from a schema's datasets. The quota is
     spread ACROSS the datasets (newest SUCCESS batches first within each), so a
     schema fed by several datasets -- each populating different fields -- gets
     representative coverage rather than draining one. Returns nested row dicts.
 
     smallest_first/file_timeout are forwarded to _download_batch_rows -- set for
-    the Profile Snapshot Export path (smallest partition, longer timeout)."""
+    the Profile Snapshot Export path (smallest partition, longer timeout).
+    newest_first (v3.4.30, record data): read the newest batch first rather
+    than the biggest. A lookup reloaded in full each week has two near-equal
+    loads side by side, and the bigger can be last week's -- before a field
+    was added (Product Lookup's buyer hierarchy read 0% that way).
+    The stats also carry 'row_ds' (the dataset each row came from) and
+    'structure' ({dataset id: field paths its files carry}) for
+    build_data_dict and the SQL; the caller pops them."""
     headers = aep_headers(token, conf, sandbox)
     if not dsids:
         return [], {"available": 0, "failed": 0, "empty_reads": 0,
                     "list_failed": 0}
     per_ds = max(1, -(-target // len(dsids)))      # ceil(target / n)
     rows, total_bytes, total_batches = [], 0, 0
+    row_ds, structure = [], {}
     available = failed = empty_reads = 0     # diagnostics: empty vs unreadable
     list_failed = 0     # datasets whose batch LIST never returned (504/timeout):
                         # we learned nothing about them, so 0 rows != empty
@@ -1607,10 +1658,11 @@ def sample_schema_rows(token, conf, sandbox, dsids, target, max_batches=12,
                 f"~{per_ds} rows each (target {target}); streaming Parquet "
                 f"through memory...")
 
-    def read_batches(bids, need):
+    def read_batches(bids, need, dsid):
         """Download from `bids` in turn until `need` rows; returns rows got."""
         nonlocal total_bytes, total_batches, failed, empty_reads
         got, batches_seen, consec_fail = 0, 0, 0
+        seen = set()
         for bid in bids:
             if got >= need or batches_seen >= max_batches:
                 break
@@ -1623,7 +1675,8 @@ def sample_schema_rows(token, conf, sandbox, dsids, target, max_batches=12,
             try:
                 chunk, nbytes = _download_batch_rows(
                     headers, bid, need - got,
-                    smallest_first=smallest_first, file_timeout=file_timeout)
+                    smallest_first=smallest_first, file_timeout=file_timeout,
+                    paths=seen)
             except Exception as e:
                 consec_fail += 1
                 failed += 1
@@ -1636,6 +1689,9 @@ def sample_schema_rows(token, conf, sandbox, dsids, target, max_batches=12,
                 continue
             consec_fail = 0
             rows.extend(chunk)
+            row_ds.extend([dsid] * len(chunk))
+            if seen:
+                structure.setdefault(dsid, set()).update(seen)
             got += len(chunk)
             logger.info(f"      batch {bid} -> {len(chunk)} rows "
                         f"{ANSI['dim']}(dataset {got}/{need}, "
@@ -1696,14 +1752,14 @@ def sample_schema_rows(token, conf, sandbox, dsids, target, max_batches=12,
         # partitions and still-loading batches), RICHEST first -- one big batch
         # fills the per-dataset quota in a single download instead of churning
         # through dozens of tiny 1-row batches.
-        succ = _readable_richest(batches)
+        succ = (_readable_newest if newest_first else _readable_richest)(batches)
         profile_side += sum(1 for b in batches.values()
                             if isinstance(b, dict) and _is_profile_side_batch(b))
         available += len(succ)
         logger.info(f"    dataset {di}/{len(dsids)} {dsid}: "
                     f"{len(succ)} non-empty success batch(es) available, "
                     f"want {need} rows")
-        got = read_batches(succ, need)
+        got = read_batches(succ, need, dsid)
         if not got and not smallest_first:
             # v3.4.19: the newest 20 can all be Profile-side or empty while the
             # dataset holds records -- the biggest batches of the last 90 days,
@@ -1726,14 +1782,24 @@ def sample_schema_rows(token, conf, sandbox, dsids, target, max_batches=12,
                     available += len(extra)
                     logger.info(f"      {len(extra)} more from the biggest batches of the "
                                 f"last {COVERAGE_RECENT_DAYS} days")
-                    read_batches(extra, need - got)
+                    read_batches(extra, need - got, dsid)
     logger.info(f"    sampled {len(rows)} rows from {total_batches} batch(es), "
                 f"{total_bytes/1024/1024:.1f} MB streamed, "
                 f"{time.perf_counter() - t_start:.1f}s elapsed.")
     return rows[:target], {"available": available, "failed": failed,
                            "empty_reads": empty_reads,
                            "list_failed": list_failed,
-                           "profile_side": profile_side}
+                           "profile_side": profile_side,
+                           "row_ds": row_ds[:target], "structure": structure}
+
+
+def _readable_newest(batches):
+    """As _readable_richest, newest first (v3.4.30, record data)."""
+    items = [(bid, b) for bid, b in batches.items()
+             if isinstance(b, dict) and b.get("status") == "success"
+             and _batch_record_count(b) != 0 and _lake_readable(bid, b)]
+    items.sort(key=lambda kv: kv[1].get("created") or 0, reverse=True)
+    return [bid for bid, _ in items]
 
 
 def _readable_richest(batches):
@@ -1835,18 +1901,27 @@ def share_text(count: int, sampled: int) -> str:
     return "<1%" if 0 < pct < 1 else f"{round(pct)}%"
 
 
-def build_data_dict(rows, fields, top_n=10):
+def build_data_dict(rows, fields, top_n=10, row_ds=None, structure=None):
     """{field_path: {"coverage": int_pct, "top": "value 23% | value 17% | ..."}}.
     Coverage = % of sampled rows where the field is populated. Sampled values
-    pass through _mask_pii first, so emails and identifier fields are starred."""
+    pass through _mask_pii first, so emails and identifier fields are starred.
+    row_ds/structure (v3.4.30): the dataset each row came from and the field
+    paths each dataset's files carry. A field is then counted only over rows
+    from datasets that have it -- a second table on the schema without the
+    field no longer halves its coverage. A dataset whose structure is unknown
+    always counts; a field no dataset has is counted over every row (0%)."""
     from collections import Counter
-    n = len(rows) or 1
     out = {}
     for field in fields:
         fpath = field[0]
+        use = rows
+        if row_ds and structure and len(row_ds) == len(rows):
+            use = [r for r, d in zip(rows, row_ds)
+                   if d not in structure or _table_has(structure[d], fpath)] or rows
+        n = len(use) or 1
         present = 0
         counter = Counter()
-        for r in rows:
+        for r in use:
             vals = _extract_values(r, fpath)
             if vals:
                 present += 1
@@ -2731,60 +2806,58 @@ def _sql_has_value(path: str, dtype: str) -> str:
     return walk("", path.split("."), 0)
 
 
-def _sql_check(k, path: str, dtype: str, snapshot_table, since: str):
-    """'Check by hand (SQL)' (v3.4.21): one read-only Query Service statement
-    the operator can paste to see the field for themselves, on ONE line -- a
-    cell copied out of Excel with line breaks arrives wrapped in quotes.
-      event          records, and records carrying the field, per event month
-                     in each of the schema's tables, from `since`
-      Profile record the same across the default merge policy's Profile
-                     snapshot table: what an audience sees now
-      anything else  the same across each table's records in the data lake --
-                     a record has no date
-    None when the schema has no table to ask."""
-    tables = [t for _, t, _ in (k.get("tables") or []) if t]
-    has = f"SUM(CASE WHEN {_sql_has_value(path, dtype)} THEN 1 ELSE 0 END)"
-    pct = "ROUND(100.0 * with_field / records, 1) AS pct"
+def _sql_title(name: str) -> str:
+    """A dataset's name for the SQL's first line: lower case, no commas."""
+    return " ".join(str(name or "").replace(",", " ").lower().split())
 
-    def tag(what):
-        return (f"/* Data Dictionary: {path} -- {what} (read-only) -- "
-                f"{SCRIPT_NAME}.py v{SCRIPT_VERSION} */ ")
-    if k.get("kind") == KIND_LABEL["event"] and tables:
-        union = " UNION ALL ".join(
-            f"SELECT '{t}' AS dataset, date_format(timestamp, 'yyyy-MM') AS month, "
-            f"COUNT(1) AS records, {has} AS with_field FROM {t} "
-            f"WHERE timestamp >= '{since}' GROUP BY 1, 2" for t in tables)
-        return (tag("by event month in the data lake")
-                + f"SELECT dataset, month, records, with_field, {pct} FROM ({union}) t "
-                  f"ORDER BY dataset, month")
-    # A plain value (no array or map on the path): show the values themselves --
-    # each with its count and share, (empty) for records without it -- top 50.
-    scalar = "[]" not in path and dtype != "map" and not str(dtype).startswith(("array", "object"))
 
-    def values(source, what, col=path):
-        return (tag(f"values {what}")
-                + f"SELECT COALESCE(CAST({col} AS STRING), '(empty)') AS value, COUNT(1) AS records, "
-                  f"ROUND(100.0 * COUNT(1) / SUM(COUNT(1)) OVER (), 1) AS pct FROM {source} "
-                  f"GROUP BY 1 ORDER BY records DESC LIMIT 50")
+def _sql_check(k, path: str, dtype: str, snapshot_table):
+    """'SQL to check it' (v3.4.30): one read-only Query Service query PER TABLE
+    -- never a UNION ALL, which fails outright when any one table lacks the
+    field (datasets on one schema need not share a structure). Each query is
+    in the shape proven in prod, 2026-11-24:
+
+        -- commercialareacode values in acme product lookup dataset
+        -- counts per value
+        select
+          _acme.buyer.commercialareacode as field_value,
+          count(1) as records
+        from
+          acme_product_lookup_dataset
+        group by
+          _acme.buyer.commercialareacode
+        order by
+          records desc
+
+    All lower case, no LIMIT, grouped by the full expression. A table whose
+    files show it lacks the field (k['table_fields'], from the coverage
+    sample) gets '-- <dataset>: field not in this table' instead. A Profile
+    schema's field is asked of the default merge policy's Profile snapshot
+    table -- what an audience sees now. Queries are separated by a blank line.
+    None when there is no table to ask, or for a map (key and value pairs),
+    which SQL cannot group by."""
+    if dtype == "map":
+        return None
+    expr = _sql_path(path)
+    leaf = expr.rsplit(".", 1)[-1]
+
+    def query(title, table):
+        return "\n".join([f"-- {leaf} values in {title}", "-- counts per value",
+                          "select", f"  {expr} as field_value,", "  count(1) as records",
+                          "from", f"  {table}", "group by", f"  {expr}",
+                          "order by", "  records desc"])
     if k.get("kind") == KIND_LABEL["profile"] and k.get("profile_enabled") and snapshot_table:
-        if scalar:
-            return values(snapshot_table, "in Profile now, default merge policy snapshot")
-        return (tag("in Profile now, default merge policy snapshot")
-                + f"SELECT records, with_field, {pct} FROM (SELECT COUNT(1) AS records, "
-                  f"{has} AS with_field FROM {snapshot_table}) t")
-    if tables and scalar:
-        if len(tables) == 1:
-            return values(tables[0], "in the data lake, all dates")
-        union = " UNION ALL ".join(f"SELECT {path} AS v FROM {t}" for t in tables)
-        return values(f"({union}) t", "in the data lake, all dates", col="v")
-    if tables:
-        union = " UNION ALL ".join(
-            f"SELECT '{t}' AS dataset, COUNT(1) AS records, {has} AS with_field FROM {t}"
-            for t in tables)
-        return (tag("records in the data lake, all dates")
-                + f"SELECT dataset, records, with_field, {pct} FROM ({union}) t "
-                  f"ORDER BY dataset")
-    return None
+        return query("profile (default merge policy)", snapshot_table)
+    held = k.get("table_fields") or {}
+    out = []
+    for name, table, _ in k.get("tables") or []:
+        if not table:
+            continue
+        if table in held and not _table_has(held[table], path):
+            out.append(f"-- {_sql_title(name)}: field not in this table")
+        else:
+            out.append(query(_sql_title(name), table))
+    return "\n\n".join(out) or None
 
 
 def _coverage_status(k):
@@ -3504,10 +3577,11 @@ def provenance_line(prov: dict) -> str:
 
 
 def _archive_previous(out_dir: Path, safe_client: str,
-                      kind: str = "dictionary") -> int:
+                      kind: str = "dictionary", stuck: list | None = None) -> int:
     """Move any prior dictionary for this client (or, kind='sidecar', any prior
     audiences_pql sidecar for this sandbox) into ARCHIVE_DIR so the output
-    folder only ever holds the newest. Returns how many were moved."""
+    folder only ever holds the newest. Returns how many were moved; files that
+    would not move (open in Excel) are appended to `stuck`."""
     if kind == "sidecar":
         title = SANDBOX_TITLES.get(safe_client, safe_client)
         prev = sorted(set(out_dir.glob(f"audiences_pql_{safe_client}_*.jsonl"))
@@ -3533,9 +3607,50 @@ def _archive_previous(out_dir: Path, safe_client: str,
             # forty minutes sampling data.
             logger.warning(f"Could not archive {p.name} ({e.__class__.__name__})"
                            f" -- it is probably open. Leaving it where it is.")
+            if stuck is not None:
+                stuck.append(p)
             continue
         moved += 1
     return moved
+
+
+ARCHIVE_WAIT_SECONDS = 300      # how long to wait for a locked old workbook
+
+
+def _archive_previous_waiting(out_dir: Path, safe_client: str,
+                              wait: int = ARCHIVE_WAIT_SECONDS, poll: int = 10) -> list:
+    """v3.4.30: the live folder holds ONE workbook. On 2026-11-23 the morning
+    workbook was open in Excel, could not be moved, and the rerun landed beside
+    it as '(new)'. So if an old workbook is locked, say so and wait (up to
+    `wait` seconds, no keypress -- runs are often unattended) for it to be
+    closed, then move it. Returns the files still stuck."""
+    stuck = []
+    moved = _archive_previous(out_dir, safe_client, stuck=stuck)
+    if moved:
+        logger.info(f"Archived {moved} previous dictionary file(s) -> {ARCHIVE_DIR}")
+    waited = 0
+    while stuck and waited < wait:
+        if waited == 0:
+            logger.warning(f"{ANSI['bold']}CLOSE {', '.join(p.name for p in stuck)} in "
+                           f"Excel{ANSI['reset']} -- it must move to the archive before "
+                           f"the new workbook is saved. Waiting up to "
+                           f"{f'{wait // 60} min' if wait >= 60 else f'{wait}s'}...")
+        time.sleep(poll)
+        waited += poll
+        still = []
+        for p in stuck:
+            dest, i = ARCHIVE_DIR / p.name, 2
+            while dest.exists():
+                dest = ARCHIVE_DIR / f"{p.stem} ({i}){p.suffix}"
+                i += 1
+            try:
+                p.rename(dest)
+            except OSError:
+                still.append(p)
+        stuck = [p for p in still if p.exists()]
+        if not stuck:
+            logger.info(f"Archived the old workbook after {waited}s -> {ARCHIVE_DIR}")
+    return stuck
 
 
 def attach_system_times(token, conf, res, snapshot_rows):
@@ -3713,11 +3828,10 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
     spark_font = Font(name="Consolas")
     # Check by hand (v3.4.21): the last column of the Field Index and every
     # schema tab. A Profile record field is asked of the default merge policy's
-    # snapshot table; an event field from the start of the history window.
+    # snapshot table; anything else of each of its tables in turn (v3.4.30).
     snap_table = {r["sandbox"]: r["table_name"] for r in (snapshots[0] if snapshots else [])
                   if r.get("correct")
                   and str(r.get("table_name") or "").startswith("profile_snapshot_export")}
-    sql_since = f"{(hist_labels or [_history_months(HISTORY_MONTHS)[0][0]])[0]}-01"
     sql_col, sql_width = "SQL to check it (paste into Query Service)", 60
     sql_font = Font(name="Consolas", size=9, color="595959")
 
@@ -4230,7 +4344,7 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
                                k["title"], tnames, name,
                                (k.get("enums") or {}).get(fpath), info.get("coverage"),
                                info.get("top"), hist.get(fpath),
-                               _sql_check(k, fpath, dtype, snap, sql_since)))
+                               _sql_check(k, fpath, dtype, snap)))
     index_rows.sort(key=lambda x: (x[0].lower(), x[6].lower()))
     ridx = hr + 1
     for (fpath, dtype, friendly, fpath_t, desc, ident, sch, tnames, tab, enum,
@@ -4682,7 +4796,7 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
             if hist:
                 put_history(sheet, ridx, hist_at, hist.get(fpath))
             sheet.cell(ridx, len(cols),
-                       _sql_check(k, fpath, dtype, snap, sql_since)).font = sql_font
+                       _sql_check(k, fpath, dtype, snap)).font = sql_font
             ridx += 1
         autofit(sheet, [50, 20, 28, 40, 50, 9, 22, 42, 34]
                 + ([11, 70] if dd else [])
@@ -4707,10 +4821,7 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
                                      f"{get_column_letter(ncols)}{sheet.max_row}")
     _polish_workbook(wb)
 
-    archived = _archive_previous(OUTPUT_DIR, safe_client)
-    if archived:
-        logger.info(f"Archived {archived} previous dictionary file(s) -> "
-                    f"{ARCHIVE_DIR}")
+    stuck = _archive_previous_waiting(OUTPUT_DIR, safe_client)
     # The full-PQL sidecar travels with the workbook: written beside it, and
     # any earlier one for the same sandbox archived with the old dictionary.
     for res in results:
@@ -4725,7 +4836,12 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
         wb.save(alt)
         logger.warning(f"{path.name} is locked (open in Excel?) -- wrote "
                        f"{alt.name} instead.")
-        return alt
+        stuck = stuck or [path]
+        path = alt
+    if stuck:
+        logger.warning(f"{ANSI['bold']}TWO WORKBOOKS IN THE LIVE FOLDER{ANSI['reset']}: "
+                       f"{', '.join(p.name for p in stuck)} was still open, so it is "
+                       f"beside {path.name}. Close it and move it to {ARCHIVE_DIR}.")
     return path
 
 
@@ -4888,7 +5004,9 @@ def add_data_dictionary(token, conf, results, dd_scope, dd_rows,
                         rows, sstats = sample_schema_rows(
                             token, conf, res["name"], dsids, dd_rows,
                             smallest_first=smallest_first,
-                            file_timeout=file_timeout)
+                            file_timeout=file_timeout,
+                            newest_first=(k.get("behaviour") == "Record"
+                                          and not smallest_first))
                     except Exception as e:
                         logger.warning(f"  data dict: sampling failed for "
                                        f"{k['title']}: {type(e).__name__}: {e}")
@@ -4899,7 +5017,15 @@ def add_data_dictionary(token, conf, results, dd_scope, dd_rows,
                                             "empty_reads": 0, "list_failed": 1}
                     if smallest_first:      # cache success OR failure, once
                         snap_sample = (rows, sstats)
+                sstats = dict(sstats)
+                row_ds = sstats.pop("row_ds", None)
+                structure = sstats.pop("structure", None) or {}
                 k["dd_sample_stats"] = sstats
+                if structure and not smallest_first:
+                    # What each table really holds, for the SQL (v3.4.30).
+                    k["table_fields"] = {t: structure[dsid] for _, t, dsid
+                                         in (k.get("tables") or [])
+                                         if t and dsid in structure}
                 if not rows:
                     # Distinguish "genuinely empty" from "data exists but
                     # unreadable" so a 0% schema is never mistaken for an empty one.
@@ -4950,7 +5076,8 @@ def add_data_dictionary(token, conf, results, dd_scope, dd_rows,
                                    f"read; coverage is from the {len(rows)} rows "
                                    f"that succeeded.")
                 t0 = time.perf_counter()
-                k["datadict"] = build_data_dict(rows, k["fields"])
+                k["datadict"] = build_data_dict(rows, k["fields"], row_ds=row_ds,
+                                                structure=structure)
                 k["dd_rows"] = len(rows)
                 populated = sum(1 for v in k["datadict"].values()
                                 if v["coverage"] > 0)

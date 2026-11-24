@@ -71,5 +71,16 @@ check("its PQL sidecar is read from the client's pql folder",
 check("the older Explorer page moves to the client's archive",
       not old.exists() and (client / "archive" / old.name).exists())
 
+# v0.7.0: a second run on the same day archives the first page, never overwrites it
+new.write_text("morning", encoding="utf-8")
+ex.render_html = lambda model: "<html>afternoon</html>"
+ex.main()
+same_day = sorted((client / "archive").glob("Data Dictionary Explorer - dev - 2026-11-03*.html"))
+live = sorted((client / "data_dictionary_explorer").glob("*.html"))
+check("same-day rerun: the earlier page goes to the archive",
+      len(same_day) == 1 and same_day[0].read_text(encoding="utf-8") == "morning", same_day)
+check("same-day rerun: one page left in the live folder, the new one",
+      live == [new] and new.read_text(encoding="utf-8") == "<html>afternoon</html>", live)
+
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
