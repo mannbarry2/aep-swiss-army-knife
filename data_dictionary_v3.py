@@ -915,24 +915,31 @@ def _next_url(data):
     if not isinstance(data, dict):
         return None
     nxt = (data.get("_links") or {}).get("next")
-    if isinstance(nxt, str) and nxt:
-        return _abs(nxt)
-    if isinstance(nxt, dict) and nxt.get("href"):
-        return _abs(nxt["href"])
-    return None
+    href = nxt if isinstance(nxt, str) else (nxt or {}).get("href") if isinstance(nxt, dict) else None
+    if not href:
+        return None
+    # v3.4.31: asked for 300, the registry returns 301 and a next link with
+    # limit=301 -- which it then refuses (XDM-1030 'valid query limit is
+    # 0 - 300'). Seen 2026-11-24 in a sandbox with over 300 schemas.
+    return _abs(re.sub(r"([?&]limit=)(\d+)", lambda m: m.group(1) + str(min(int(m.group(2)), 300)), href))
 
 
 def get_all_schemas(token, conf, sandbox):
     """Page through GET /tenant/schemas (xed+json) following _links.next.
     Returns a list of raw schema-resource dicts."""
-    out = []
+    out, seen = [], set()
     url = f"{SCHEMAS_URL}?limit=300"
     headers = aep_headers(token, conf, sandbox, accept=XED_LIST)
     while url:
         body, _ = http(url, headers=headers)
         data = json.loads(body)
         results = data.get("results") if isinstance(data, dict) else data
-        out.extend(r for r in (results or []) if isinstance(r, dict))
+        for r in results or []:
+            # A page can hand back one more than asked; never list a schema twice.
+            key = r.get("$id") or r.get("meta:altId") if isinstance(r, dict) else None
+            if isinstance(r, dict) and (key is None or key not in seen):
+                seen.add(key)
+                out.append(r)
         url = _next_url(data)
     return out
 
