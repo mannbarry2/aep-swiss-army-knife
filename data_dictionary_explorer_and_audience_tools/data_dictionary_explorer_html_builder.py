@@ -24,8 +24,11 @@ Usage:
     python data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py --sandbox=prod --client=<client>
     python data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py --workbook="...xlsx" [--pql="...jsonl"] [--out="...html"]
     add --report-to=<email> (or set DD_REPORT_TO) for a 'Report a problem with this
-    data' button on every field: an email with the field, its tables, what the page
-    shows and the SQL to paste into Query Service, for triage.
+    data' form on every field, and --report-cc=<email>,<email> (DD_REPORT_CC) to copy
+    others in. The form asks what is wrong and for the business case (why fix it,
+    which use cases it holds up, measurement, impact), turns back vague answers,
+    and builds one orderly email: the data point with sample values, the answers,
+    a triage block and the SQL to paste into Query Service.
 The newest "Data Dictionary - <sandbox> - *.xlsx" in any client's data_dictionary
 folder is used (toolkit_internals/output_paths.py); --client= picks one when two
 clients have the sandbox. In a client folder the page goes to
@@ -49,7 +52,7 @@ from data_dictionary_explorer_and_audience_tools import dictionary_colours as co
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.7.1"
+SCRIPT_VERSION = "0.8.0"
 SCRIPT_DATE = "2026-11-26"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
@@ -411,14 +414,22 @@ def main():
     # Report a problem (v0.7.0): the triage address comes from the command line
     # or the environment, never from the code -- it names the client.
     report_to = (opt("report-to") or os.environ.get("DD_REPORT_TO") or "").strip()
-    if report_to and not re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+", report_to):
+    one_address = re.compile(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+")
+    if report_to and not one_address.fullmatch(report_to):
         sys.exit(f"--report-to={report_to!r} is not one email address.")
+    # v0.8.0: copies to others who triage, comma separated.
+    report_cc = [a.strip() for a in re.split(r"[,;]", opt("report-cc") or os.environ.get("DD_REPORT_CC") or "")
+                 if a.strip()]
+    bad_cc = [a for a in report_cc if not one_address.fullmatch(a)]
+    if bad_cc:
+        sys.exit(f"--report-cc: not an email address: {', '.join(bad_cc)}")
 
     print(f"{SCRIPT_NAME} v{SCRIPT_VERSION} ({SCRIPT_DATE})  by {SCRIPT_AUTHOR}")
     print(f"workbook {wb_path.name}  |  PQL {pql_path.name if pql_path and pql_path.exists() else '(none)'}")
     model = build_model(read_workbook(wb_path), read_pql(pql_path), wb_path.name, opt("label", ""))
     model.setdefault("meta", {})["reportTo"] = report_to
-    print(f"report a problem: {'emails ' + report_to if report_to else 'off (no --report-to / DD_REPORT_TO)'}")
+    model["meta"]["reportCc"] = report_cc if report_to else []
+    print(f"report a problem: {'emails ' + report_to + (' (cc ' + ', '.join(report_cc) + ')' if report_cc else '') if report_to else 'off (no --report-to / DD_REPORT_TO)'}")
     page = render_html(model)
     if not opt("out"):      # only once the new page is built: never leave the folder empty
         archive_previous(out_dir, opt("sandbox") or sandbox, v2["archive"] if v2 else base / "archive",
@@ -506,7 +517,11 @@ h1{font-size:26px;margin:4px 0 6px;line-height:1.25} h2{font-size:18px;margin:30
 .say{font-size:16px;margin:10px 0;max-width:900px} .say b{font-weight:600}
 .big{font-size:28px;font-weight:700;line-height:1} .big small{font-size:14px;font-weight:400;color:var(--muted)}
 .copyrow{display:flex;gap:8px;align-items:flex-start} .copyrow+.copyrow,.sqlnot{margin-top:8px}
-.report{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px} .report a{font-size:13px;border:1px solid #C55A11;color:#C55A11;border-radius:6px;padding:5px 10px;text-decoration:none;font-weight:600} .report a:hover{background:#C55A11;color:#fff}
+.report{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px} .report button.go{border-color:#C55A11;color:#C55A11;font-weight:600} .report button.go:hover{background:#C55A11;color:#fff}
+.reportform{margin-top:14px;border:1px solid #C55A11;border-radius:8px;padding:6px 14px 12px;max-width:900px} .reportform>summary{color:#C55A11;font-weight:700}
+.reportform label{display:block;margin-top:12px} .reportform label .sub{display:block;font-size:13px}
+.reportform textarea{width:100%;font:inherit;font-size:14px;margin-top:4px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);resize:vertical}
+.reportform textarea.bad{border-color:#C00000;outline:1px solid #C00000} .rmsg{color:#C00000;font-weight:600;font-size:13px} .rmsg.ok{color:var(--p-green)}
 pre.code{flex:1;min-width:0;overflow-wrap:anywhere;margin:0;background:var(--code-bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;white-space:pre-wrap;word-break:break-word;font:12.5px/1.45 var(--mono);max-height:340px;overflow:auto}
 #theme,#aa{white-space:nowrap} #aa.on{background:var(--p-neutral-bg);color:var(--p-neutral);font-weight:700}
 button{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;padding:5px 10px;cursor:pointer} button:hover{border-color:var(--accent);color:var(--accent)}
@@ -1049,39 +1064,119 @@ function sqlBlocks(sql) {
     ? `<p class="sub sqlnot">${h(p.match(SQL_NOT_IN)[1])}: <b>field not in this table</b></p>`
     : `<div class="copyrow"><pre class="code">${h(p)}</pre>${copyBtn(p)}</div>`).join("")}</details>`;
 }
-/* Report a problem (v0.7.0): an email to the triage address given at build time
-   (--report-to), with everything needed to see the problem again: the field, its
-   schema and tables, what this page shows, and the SQL to paste into Query Service.
-   Mail apps cut long links short, so the SQL is trimmed to fit; "Copy" puts the
-   full details on the clipboard for Teams or a mail app that doesn't open. */
-function reportText(f, o, s, slim) {
+/* Report a data problem (v0.8.0). We can't fix everything, so a report must say
+   what is wrong AND make the business case: why it matters, which use cases it
+   holds up, whether it affects measurement, and what happens if it isn't fixed.
+   The form checks each answer is a real one ("because we need it" is turned
+   back), then builds one orderly email: the data point (filled in for you, with
+   sample values), what looks wrong, the business justification, a triage block
+   for the data team, and the SQL to see it in Query Service.
+   Sending: "Outlook on the web" opens Outlook in the browser whatever mail app
+   the computer has; "my email app" uses the computer's default (a mailto: link,
+   set in Windows > Settings > Apps > Default apps); "Copy" for anything else.
+   The addresses come from the build (--report-to / --report-cc), never the code. */
+const REPORT = {};
+const REPORT_QS = [
+  {k: "wrong", q: "What looks wrong?", req: true,
+   hint: "Give one or two example values or records, where you saw them, and what you expected instead."},
+  {k: "why", q: "Why should this be repaired?", req: true,
+   hint: "What decision, activity or customer outcome depends on this data being right?"},
+  {k: "uses", q: "Which use cases is it holding up?", req: true,
+   hint: "Name them: the audience, journey, campaign, report or dashboard, and whether it is live or planned."},
+  {k: "measure", q: "Is it affecting measurement?", req: true,
+   hint: "Which KPI, report or test result is wrong or can't be measured, and roughly by how much? Start with \"No\" if it isn't."},
+  {k: "impact", q: "What happens if it is not fixed?", req: true,
+   hint: "Customers, revenue, cost or risk – rough numbers are fine."},
+  {k: "when", q: "When is it needed by, and why that date?", req: false, hint: "Optional."},
+  {k: "work", q: "Is there a workaround today?", req: false, hint: "Optional."},
+  {k: "who", q: "Your name and team, and who owns the use case", req: true, hint: ""}];
+const VAGUE = /^\s*(because\s+)?((we|i)\s+)?(really\s+)?(need|want|require)s?\s+(it|this|that|the data)?\s*[.!]*\s*$|^\s*(asap|urgent|important|very important|critical|business need|business critical|needed|required|n\/?a|tbc|tbd|none|nothing|see above|as above|-+)\s*[.!]*\s*$/i;
+function reportWeak(k, v) {
+  if (k === "measure" && /^no\b/i.test(v)) return "";
+  if (k === "who") return v.length < 5 ? "say who you are and who owns the use case" : "";
+  if (!v) return "this one is needed";
+  if (VAGUE.test(v) || /^because (we|i) need (it|this)\b/i.test(v))
+    return "please be specific – \"because we need it\" isn't enough to put a fix ahead of others";
+  if (v.length < 25 || v.split(/\s+/).length < 5) return "please add a little more detail – a sentence or two";
+  return "";
+}
+function reportText(f, o, s, ans, slim) {
   const ds = s.ds.map(d => D.datasets[d]).map(d => `${d.name}${d.table ? ` (table ${d.table})` : ""}`);
   const top = String(o.top || "").split(" | ").filter(Boolean);
   const queries = sqlParts(o.sql).filter(p => !SQL_NOT_IN.test(p));
   const notIn = sqlParts(o.sql).filter(p => SQL_NOT_IN.test(p)).map(p => p.match(SQL_NOT_IN)[1]);
-  const sql = slim ? queries.slice(0, 1) : queries;
+  const a = k => (ans[k] || "").trim() || "(not given)";
+  const q = k => REPORT_QS.find(r => r.k === k).q;
   return [
-    "What looks wrong (please describe):", "", "", "",
-    "---- Details for whoever checks it ----",
-    `Field: ${f.path}`, `Name: ${fieldLabel(f)}`, `Schema: ${s.name}`,
+    "This is a report from the Data Dictionary Explorer.",
+    "I found a fault on, or wish to raise a query about, the data quality of this data point.", "",
+    "1. THE DATA POINT",
+    `Field: ${f.path}`, `Name: ${fieldLabel(f)}`, `Schema: ${s.name}`, `Sandbox: ${M.label}`,
     `Datasets: ${ds.join("; ") || "none"}`,
-    `This page says: filled in ${num(o.cov) === null ? "unknown" : fmt(o.cov, 0) + "%"}`
-      + (top.length ? `; most common values: ${top.slice(0, slim ? 3 : 10).join(" | ")}` : ""),
+    `Filled in: ${num(o.cov) === null ? "unknown" : fmt(o.cov, 0) + "% of the records sampled"}`,
+    `Sample data (most common values, personal data hidden): ${top.length ? top.slice(0, slim ? 3 : 10).join(" | ") : "none in the sample"}`,
     ...(notIn.length ? [`Not in these tables: ${notIn.join("; ")}`] : []),
-    `Explorer: ${document.title}, built ${M.built} from ${M.workbook}`,
-    `Page: ${location.href}`, "",
-    "SQL to show it (paste into Query Service):", "",
-    ...(sql.length ? sql.flatMap(q => [q, ""]) : ["(no SQL for this field)"]),
-    ...(slim && queries.length > 1 ? [`(${queries.length - 1} more query in the Explorer page above)`] : [])].join("\r\n");
+    `Explorer page: ${location.href}`, `(built ${M.built} from ${M.workbook})`, "",
+    "2. WHAT LOOKS WRONG", a("wrong"), "",
+    "3. BUSINESS JUSTIFICATION",
+    ...["why", "uses", "measure", "impact", "when", "work"].flatMap(k => [q(k), a(k), ""]),
+    "Reported by / use-case owner", a("who"), "",
+    "4. TRIAGE (for the data team – please leave blank)",
+    "Received:", "Triaged by:",
+    "Priority: P1 blocks a live use case | P2 blocks a planned use case | P3 measurement or reporting only | P4 nice to have",
+    "Decision: Fix | Won't fix | Need more information",
+    "Root cause:", "Target date:", "Ticket:", "",
+    "5. SQL TO SEE IT YOURSELF (paste into Query Service)",
+    ...(slim ? ["(on the Explorer page above, under \"SQL to check it yourself\")"]
+             : queries.length ? queries.flatMap(x => [x, ""]) : ["(no SQL for this field)"])].join("\r\n");
 }
 function reportBox(f, o, s) {
   if (!M.reportTo) return "";
-  const subject = encodeURIComponent(`Data problem: ${f.path} (${s.name})`);
-  const link = text => `mailto:${M.reportTo}?subject=${subject}&body=${encodeURIComponent(text)}`;
-  let href = link(reportText(f, o, s, false));
-  if (href.length > 1900) href = link(reportText(f, o, s, true)).slice(0, 1900).replace(/%[0-9A-F]?$/i, "");
-  return `<div class="report"><a href="${h(href)}">Report a problem with this data</a>${copyBtn(reportText(f, o, s, false))}<span class="sub">Opens an email with the details filled in. Say what looks wrong and send it.</span></div>`;
+  const id = "r" + Math.random().toString(36).slice(2);
+  REPORT[id] = {f, o, s};
+  const to = [M.reportTo, ...(M.reportCc || [])].join(", ");
+  return `<details class="reportform" data-report="${id}"><summary>Report a problem with this data</summary>
+    <p class="sub">We can't fix everything, so fixes go first to data that holds up a real use case. Please answer every question marked *: a report that only says "because we need it" can't be prioritised. The field's details, sample values and SQL are added for you.</p>
+    ${REPORT_QS.map(r => `<label><b>${h(r.q)}${r.req ? " *" : ""}</b>${r.hint ? `<span class="sub">${h(r.hint)}</span>` : ""}<textarea data-q="${r.k}" rows="${r.k === "who" || !r.req ? 2 : 3}"></textarea></label>`).join("")}
+    <div class="report"><button class="go" data-send="web">Email it – Outlook on the web</button><button class="go" data-send="app">Email it – my email app</button><button data-send="copy">Copy the report</button><span class="rmsg"></span></div>
+    <p class="sub">It goes to ${h(to)}. If the wrong email program opens, use Outlook on the web.</p></details>`;
 }
+document.addEventListener("click", ev => {
+  const b = ev.target.closest("button[data-send]");
+  if (!b) return;
+  const box = b.closest("[data-report]"), R = REPORT[box.dataset.report], msg = box.querySelector(".rmsg");
+  const ans = {};
+  let first = null;
+  box.querySelectorAll("textarea[data-q]").forEach(t => { ans[t.dataset.q] = t.value.trim(); t.classList.remove("bad"); });
+  for (const r of REPORT_QS) {
+    const why = r.req ? reportWeak(r.k, ans[r.k] || "") : "";
+    if (!why) continue;
+    const t = box.querySelector(`textarea[data-q="${r.k}"]`);
+    t.classList.add("bad");
+    if (!first) { first = t; msg.className = "rmsg"; msg.textContent = `${r.q} – ${why}`; }
+  }
+  if (first) { first.focus(); return; }
+  const subject = `Data quality report: ${fieldLabel(R.f)} (${R.f.path}) – ${R.s.name}, ${M.label}`;
+  const full = reportText(R.f, R.o, R.s, ans, false);
+  const enc = encodeURIComponent, cc = M.reportCc || [];
+  const say = t => { msg.className = "rmsg ok"; msg.textContent = t; };
+  if (b.dataset.send === "copy") {
+    const done = () => say(`Copied – paste it into an email to ${[M.reportTo, ...cc].join(", ")}.`);
+    const fallback = () => { const ta = document.createElement("textarea"); ta.value = full; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); done(); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(full).then(done, fallback); else fallback();
+    return;
+  }
+  // Links have a size limit (mail apps ~2,000 characters, the browser far more):
+  // when the full report won't fit, the SQL stays on the page instead.
+  const web = text => `https://outlook.office.com/mail/deeplink/compose?to=${enc(M.reportTo)}${cc.length ? `&cc=${enc(cc.join(";"))}` : ""}&subject=${enc(subject)}&body=${enc(text)}`;
+  const app = text => `mailto:${M.reportTo}?${cc.length ? `cc=${enc(cc.join(","))}&` : ""}subject=${enc(subject)}&body=${enc(text)}`;
+  const make = b.dataset.send === "web" ? web : app, cap = b.dataset.send === "web" ? 7000 : 1900;
+  let url = make(full);
+  if (url.length > cap) url = make(reportText(R.f, R.o, R.s, ans, true));
+  if (url.length > cap) { url = url.slice(0, cap).replace(/%[0-9A-F]?$/i, ""); say("The email was too long and is cut short – use Copy the report for all of it."); }
+  else say(b.dataset.send === "web" ? "Opening Outlook on the web…" : "Opening your email app…");
+  if (b.dataset.send === "web") window.open(url, "_blank", "noopener"); else location.href = url;
+});
 function pageField(i) {
   const f = D.fields[i];
   const schemaIdx = uniq(visOn(f).map(o => o.s));

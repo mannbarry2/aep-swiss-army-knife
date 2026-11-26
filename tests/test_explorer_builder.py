@@ -85,8 +85,26 @@ if shutil.which("node"):
         fh.write(script)
     ok = subprocess.run(["node", "--check", fh.name], capture_output=True, text=True)
     check("the page's script parses (node --check)", ok.returncode == 0, ok.stderr[-400:])
-check("per-table SQL boxes and the report button are in the page",
-      "function sqlBlocks(" in script and "function reportBox(" in script and "mailto:" in script)
+check("per-table SQL boxes and the report form are in the page",
+      "function sqlBlocks(" in script and "function reportBox(" in script and "mailto:" in script
+      and "outlook.office.com/mail/deeplink/compose" in script)
+check("the report asks for the business case and has a triage block",
+      all(s in script for s in ("Why should this be repaired?", "Which use cases is it holding up?",
+                                "Is it affecting measurement?", "4. TRIAGE", "This is a report from the Data Dictionary Explorer.")))
+
+# The vague-answer check, run in node: "because we need it" is turned back.
+if shutil.which("node"):
+    js = re.search(r"const REPORT_QS = .*?\nfunction reportText", script, re.S).group(0).rsplit("\nfunction reportText", 1)[0]
+    probe = js + """
+const cases = [["why", "because we need it"], ["why", "We need it."], ["uses", "ASAP"], ["why", "short one"],
+  ["why", "The weekly lapsed-customer journey can't target by area without it."], ["measure", "No"],
+  ["measure", ""], ["who", "Al, CRM"]];
+console.log(JSON.stringify(cases.map(([k, v]) => reportWeak(k, v) === "")));"""
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:
+        fh.write(probe)
+    got = subprocess.run(["node", fh.name], capture_output=True, text=True)
+    check("vague answers turned back, real ones accepted", got.stdout.strip() == json.dumps(
+        [False, False, False, False, True, True, False, True]).replace(" ", ""), got.stdout + got.stderr[-300:])
 
 # Reading the Summary sheet: retention lines and the completeness table.
 wb = Workbook()
