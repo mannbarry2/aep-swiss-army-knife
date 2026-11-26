@@ -90,7 +90,9 @@ check("per-table SQL boxes and the report form are in the page",
       and "outlook.office.com/mail/deeplink/compose" in script)
 check("the report asks for the business case and has a triage block",
       all(s in script for s in ("Which use case is it holding up, and why does it matter?", "3. BUSINESS JUSTIFICATION",
-                                "Is it affecting measurement?", "4. TRIAGE", "This is a report from the Data Dictionary Explorer.")))
+                                "Is it affecting measurement?", "4. TRIAGE", "This is a report from the Data Dictionary Explorer.",
+                                "AEP Data Quality Anomaly Report", "Anything else?"))
+      and 'k: "who"' not in script)
 
 # The vague-answer check, run in node: "because we need it" is turned back.
 if shutil.which("node"):
@@ -98,7 +100,7 @@ if shutil.which("node"):
     probe = js + """
 const cases = [["uses", "because we need it"], ["uses", "We need it."], ["uses", "ASAP"], ["wrong", "short one"],
   ["uses", "The weekly lapsed-customer journey can't target by area without it."], ["measure", "No"],
-  ["measure", ""], ["who", "Al, CRM"], ["wrong", "testing ignore"], ["wrong", "gfsdg"], ["wrong", "gdfgdfgsdf fdf fed"],
+  ["measure", ""], ["uses", "Store area journey is on hold until this is fixed"], ["wrong", "testing ignore"], ["wrong", "gfsdg"], ["wrong", "gdfgdfgsdf fdf fed"],
   ["wrong", "Area code is blank for most stores"], ["measure", "Yes", ""], ["measure", "Yes", "weekly sales report"]];
 console.log(JSON.stringify(cases.map(([k, v, d]) => reportWeak(k, v, d) === "")));"""
     with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:

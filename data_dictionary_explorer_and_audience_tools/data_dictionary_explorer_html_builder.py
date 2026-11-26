@@ -52,7 +52,7 @@ from data_dictionary_explorer_and_audience_tools import dictionary_colours as co
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.8.1"
+SCRIPT_VERSION = "0.8.2"
 SCRIPT_DATE = "2026-11-26"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
@@ -1064,7 +1064,7 @@ function sqlBlocks(sql) {
     ? `<p class="sub sqlnot">${h(p.match(SQL_NOT_IN)[1])}: <b>field not in this table</b></p>`
     : `<div class="copyrow"><pre class="code">${h(p)}</pre>${copyBtn(p)}</div>`).join("")}</details>`;
 }
-/* Report a data problem (v0.8.1). We can't fix everything, so a report must say
+/* Report a data problem (v0.8.1, v0.8.2). We can't fix everything, so a report must say
    what is wrong AND make the business case: the use case it holds up and why it
    matters, and whether it affects measurement. Four questions, checked as they
    are answered: each box says what is missing right under it, and "because we
@@ -1082,8 +1082,9 @@ const REPORT_QS = [
   {k: "uses", q: "Which use case is it holding up, and why does it matter?", type: "text",
    hint: "Name the audience, journey, campaign or report, and what it costs the business while it's wrong."},
   {k: "measure", q: "Is it affecting measurement?", type: "choice", opts: ["Yes", "No", "Not sure"],
-   hint: "If yes, which KPI or report?"},
-  {k: "who", q: "Your name and team", type: "line", hint: ""}];
+   hint: "If yes, which KPI or report?"}];
+// v0.8.2: no name box -- the email already says who sent it. A free-form box
+// takes anything else instead, and is optional.
 const VAGUE = /^\s*(because\s+)?((we|i)\s+)?(really\s+)?(need|want|require)s?\s+(it|this|that|the data)?\s*[.!]*\s*$|^\s*(asap|urgent|important|very important|critical|business need|business critical|needed|required|n\/?a|tbc|tbd|none|nothing|see above|as above|test|testing|-+)\s*[.!]*\s*$/i;
 // A real word has a vowel; "gfsdg" and "gdfgdfgsdf" don't.
 const realWords = v => (v.match(/[a-z]{2,}/gi) || []).filter(w => /[aeiouy]/i.test(w)).length;
@@ -1094,7 +1095,6 @@ function reportWeak(k, v, detail) {
     return v === "Yes" && realWords(detail || "") < 1 ? "Say which KPI or report." : "";
   }
   if (!v) return "Please fill this in.";
-  if (k === "who") return realWords(v) < 1 ? "Please give your name." : "";
   if (VAGUE.test(v) || /^because (we|i) need (it|this)\b/i.test(v))
     return "Please be specific – \"because we need it\" isn't enough to put a fix ahead of others.";
   if (realWords(v) < 3) return "Please write a short sentence – a few real words.";
@@ -1107,6 +1107,7 @@ function reportText(f, o, s, ans, slim) {
   const notIn = sqlParts(o.sql).filter(p => SQL_NOT_IN.test(p)).map(p => p.match(SQL_NOT_IN)[1]);
   const a = k => (ans[k] || "").trim() || "(not given)";
   return [
+    "AEP DATA QUALITY ANOMALY REPORT", "",
     "This is a report from the Data Dictionary Explorer.",
     "I found a fault on, or wish to raise a query about, the data quality of this data point.", "",
     "1. THE DATA POINT",
@@ -1121,7 +1122,7 @@ function reportText(f, o, s, ans, slim) {
     "Use case it holds up, and why it matters:", a("uses"), "",
     `Affecting measurement: ${a("measure")}${ans.measureDetail ? " – " + ans.measureDetail : ""}`,
     `Needed by: ${ans.when || "(not given)"}`,
-    `Reported by: ${a("who")}`, "",
+    "Anything else:", ans.notes || "(nothing added)", "",
     "4. TRIAGE (for the data team – please leave blank)",
     "Received:", "Triaged by:",
     "Priority: P1 blocks a live use case | P2 blocks a planned use case | P3 measurement or reporting only | P4 nice to have",
@@ -1140,9 +1141,10 @@ function reportBox(f, o, s) {
     ? `<div class="rchoice">${r.opts.map(x => `<label><input type="radio" name="${id}-${r.k}" data-q="${r.k}" value="${h(x)}"> ${h(x)}</label>`).join("")}</div><input type="text" data-q="measureDetail" placeholder="${h(r.hint)}">`
     : r.type === "line" ? `<input type="text" data-q="${r.k}">`
     : `${r.hint ? `<span class="sub">${h(r.hint)}</span>` : ""}<textarea data-q="${r.k}" rows="3"></textarea>`;
-  return `<details class="reportform" data-report="${id}"><summary>Report a problem with this data</summary>
-    <p class="sub">We can't fix everything, so fixes go first to data that holds up a real use case. Four quick questions; the field's details, sample values and SQL are added for you.</p>
+  return `<details class="reportform" data-report="${id}"><summary>AEP Data Quality Anomaly Report – report a problem with this data</summary>
+    <p class="sub">We can't fix everything, so fixes go first to data that holds up a real use case. Three quick questions; the field's details, sample values and SQL are added for you.</p>
     ${REPORT_QS.map(r => `<div class="rq" data-rq="${r.k}"><b>${h(r.q)} *</b>${field(r)}<span class="err"></span></div>`).join("")}
+    <div class="rq"><b>Anything else?</b> <span class="sub">(optional) Anything that would help us look into it.</span><textarea data-q="notes" rows="3"></textarea></div>
     <div class="rq"><b>Needed by</b> <span class="sub">(optional)</span> <input type="date" data-q="when"></div>
     <div class="report"><button class="go" data-send="web">Email it – Outlook on the web</button><button class="go" data-send="app">Email it – my email app</button><button data-send="copy">Copy the report</button><span class="rmsg"></span></div>
     <p class="sub">It goes to ${h(to)}. If the wrong email program opens, use Outlook on the web.</p></details>`;
@@ -1180,7 +1182,7 @@ document.addEventListener("click", ev => {
   box.classList.add("tried");
   const {ans, first} = reportCheck(box);
   if (first) { msg.className = "rmsg"; msg.textContent = "Please fix the boxes marked in red."; first.focus(); return; }
-  const subject = `Data quality report: ${fieldLabel(R.f)} (${R.f.path}) – ${R.s.name}, ${M.label}`;
+  const subject = `AEP Data Quality Anomaly Report: ${fieldLabel(R.f)} (${R.f.path}) – ${R.s.name}, ${M.label}`;
   const full = reportText(R.f, R.o, R.s, ans, false);
   const enc = encodeURIComponent, cc = M.reportCc || [];
   const say = t => { msg.className = "rmsg ok"; msg.textContent = t; };
