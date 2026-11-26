@@ -89,7 +89,7 @@ check("per-table SQL boxes and the report form are in the page",
       "function sqlBlocks(" in script and "function reportBox(" in script and "mailto:" in script
       and "outlook.office.com/mail/deeplink/compose" in script)
 check("the report asks for the business case and has a triage block",
-      all(s in script for s in ("Which use case is it holding up, and why does it matter?", "3. BUSINESS JUSTIFICATION",
+      all(s in script for s in ("Which use case is it holding up, and why does it matter?", "2. BUSINESS JUSTIFICATION",
                                 "Is it affecting measurement?", "4. TRIAGE", "This is a report from the Data Dictionary Explorer.",
                                 "AEP Data Quality Anomaly Report", "Anything else?"))
       and 'k: "who"' not in script)

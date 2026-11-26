@@ -52,7 +52,7 @@ from data_dictionary_explorer_and_audience_tools import dictionary_colours as co
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.8.2"
+SCRIPT_VERSION = "0.8.3"
 SCRIPT_DATE = "2026-11-26"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
@@ -323,7 +323,7 @@ def build_model(wbk: dict, pql: dict, workbook_name: str, label: str = "") -> di
                      "generated": meta.get("generated"),
                      "workbook": workbook_name, "months": months, "retention": meta["retention"],
                      "gaps": meta["gaps"], "built": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                     "builder": f"{SCRIPT_NAME} v{SCRIPT_VERSION}"},
+                     "builder": f"{SCRIPT_NAME} v{SCRIPT_VERSION}", "explorer": SCRIPT_VERSION},
             "schemas": schemas, "datasets": datasets, "fields": fields, "audiences": audiences,
             "journeys": journeys, "destinations": destinations, "sources": sources,
             "times": wbk.get("times") or []}
@@ -1106,23 +1106,27 @@ function reportText(f, o, s, ans, slim) {
   const queries = sqlParts(o.sql).filter(p => !SQL_NOT_IN.test(p));
   const notIn = sqlParts(o.sql).filter(p => SQL_NOT_IN.test(p)).map(p => p.match(SQL_NOT_IN)[1]);
   const a = k => (ans[k] || "").trim() || "(not given)";
+  // v0.8.3: the reporter's own words come first -- a mail app that cuts a long
+  // email short then loses the SQL, never the report. No page link (it is a
+  // file on the reporter's own computer); the Explorer's version and build
+  // time say which data they were looking at.
   return [
     "AEP DATA QUALITY ANOMALY REPORT", "",
     "This is a report from the Data Dictionary Explorer.",
     "I found a fault on, or wish to raise a query about, the data quality of this data point.", "",
-    "1. THE DATA POINT",
+    "1. WHAT LOOKS WRONG", a("wrong"), "",
+    "2. BUSINESS JUSTIFICATION",
+    "Use case it holds up, and why it matters:", a("uses"), "",
+    `Affecting measurement: ${a("measure")}${ans.measureDetail ? " – " + ans.measureDetail : ""}`,
+    `Needed by: ${ans.when || "(not given)"}`,
+    "Anything else:", ans.notes || "(nothing added)", "",
+    "3. THE DATA POINT",
     `Field: ${f.path}`, `Name: ${fieldLabel(f)}`, `Schema: ${s.name}`, `Sandbox: ${M.label}`,
     `Datasets: ${ds.join("; ") || "none"}`,
     `Filled in: ${num(o.cov) === null ? "unknown" : fmt(o.cov, 0) + "% of the records sampled"}`,
     `Sample data (most common values, personal data hidden): ${top.length ? top.slice(0, slim ? 3 : 10).join(" | ") : "none in the sample"}`,
     ...(notIn.length ? [`Not in these tables: ${notIn.join("; ")}`] : []),
-    `Explorer page: ${location.href}`, `(built ${M.built} from ${M.workbook})`, "",
-    "2. WHAT LOOKS WRONG", a("wrong"), "",
-    "3. BUSINESS JUSTIFICATION",
-    "Use case it holds up, and why it matters:", a("uses"), "",
-    `Affecting measurement: ${a("measure")}${ans.measureDetail ? " – " + ans.measureDetail : ""}`,
-    `Needed by: ${ans.when || "(not given)"}`,
-    "Anything else:", ans.notes || "(nothing added)", "",
+    `Seen in: Data Dictionary Explorer${M.explorer ? " v" + M.explorer : ""}, built ${M.built}, from ${M.workbook}${M.version ? ` (Data Dictionary v${M.version})` : ""}`, "",
     "4. TRIAGE (for the data team – please leave blank)",
     "Received:", "Triaged by:",
     "Priority: P1 blocks a live use case | P2 blocks a planned use case | P3 measurement or reporting only | P4 nice to have",
