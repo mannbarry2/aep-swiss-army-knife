@@ -52,7 +52,7 @@ from data_dictionary_explorer_and_audience_tools import dictionary_colours as co
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.8.0"
+SCRIPT_VERSION = "0.8.1"
 SCRIPT_DATE = "2026-11-26"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
@@ -519,9 +519,9 @@ h1{font-size:26px;margin:4px 0 6px;line-height:1.25} h2{font-size:18px;margin:30
 .copyrow{display:flex;gap:8px;align-items:flex-start} .copyrow+.copyrow,.sqlnot{margin-top:8px}
 .report{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px} .report button.go{border-color:#C55A11;color:#C55A11;font-weight:600} .report button.go:hover{background:#C55A11;color:#fff}
 .reportform{margin-top:14px;border:1px solid #C55A11;border-radius:8px;padding:6px 14px 12px;max-width:900px} .reportform>summary{color:#C55A11;font-weight:700}
-.reportform label{display:block;margin-top:12px} .reportform label .sub{display:block;font-size:13px}
+.reportform .rq{margin-top:12px} .reportform .rq .sub{display:block;font-size:13px} .reportform input[type=text],.reportform input[type=date]{font:inherit;font-size:14px;margin-top:4px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)} .reportform input[type=text]{width:100%} .rchoice{display:flex;gap:18px;margin:4px 0} .rchoice label{cursor:pointer} .reportform .err{display:block;color:#C00000;font-size:13px;font-weight:600;min-height:0} .reportform .rq.bad textarea,.reportform .rq.bad input[type=text]{border-color:#C00000;outline:1px solid #C00000}
 .reportform textarea{width:100%;font:inherit;font-size:14px;margin-top:4px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);resize:vertical}
-.reportform textarea.bad{border-color:#C00000;outline:1px solid #C00000} .rmsg{color:#C00000;font-weight:600;font-size:13px} .rmsg.ok{color:var(--p-green)}
+.rmsg{color:#C00000;font-weight:600;font-size:13px} .rmsg.ok{color:var(--p-green)}
 pre.code{flex:1;min-width:0;overflow-wrap:anywhere;margin:0;background:var(--code-bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;white-space:pre-wrap;word-break:break-word;font:12.5px/1.45 var(--mono);max-height:340px;overflow:auto}
 #theme,#aa{white-space:nowrap} #aa.on{background:var(--p-neutral-bg);color:var(--p-neutral);font-weight:700}
 button{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;padding:5px 10px;cursor:pointer} button:hover{border-color:var(--accent);color:var(--accent)}
@@ -1064,40 +1064,40 @@ function sqlBlocks(sql) {
     ? `<p class="sub sqlnot">${h(p.match(SQL_NOT_IN)[1])}: <b>field not in this table</b></p>`
     : `<div class="copyrow"><pre class="code">${h(p)}</pre>${copyBtn(p)}</div>`).join("")}</details>`;
 }
-/* Report a data problem (v0.8.0). We can't fix everything, so a report must say
-   what is wrong AND make the business case: why it matters, which use cases it
-   holds up, whether it affects measurement, and what happens if it isn't fixed.
-   The form checks each answer is a real one ("because we need it" is turned
-   back), then builds one orderly email: the data point (filled in for you, with
-   sample values), what looks wrong, the business justification, a triage block
-   for the data team, and the SQL to see it in Query Service.
+/* Report a data problem (v0.8.1). We can't fix everything, so a report must say
+   what is wrong AND make the business case: the use case it holds up and why it
+   matters, and whether it affects measurement. Four questions, checked as they
+   are answered: each box says what is missing right under it, and "because we
+   need it" or keyboard-mash is turned back. Then one orderly email: the data
+   point (filled in for you, with sample values), what looks wrong, the business
+   justification, a triage block for the data team, and the SQL.
    Sending: "Outlook on the web" opens Outlook in the browser whatever mail app
    the computer has; "my email app" uses the computer's default (a mailto: link,
    set in Windows > Settings > Apps > Default apps); "Copy" for anything else.
    The addresses come from the build (--report-to / --report-cc), never the code. */
 const REPORT = {};
 const REPORT_QS = [
-  {k: "wrong", q: "What looks wrong?", req: true,
-   hint: "Give one or two example values or records, where you saw them, and what you expected instead."},
-  {k: "why", q: "Why should this be repaired?", req: true,
-   hint: "What decision, activity or customer outcome depends on this data being right?"},
-  {k: "uses", q: "Which use cases is it holding up?", req: true,
-   hint: "Name them: the audience, journey, campaign, report or dashboard, and whether it is live or planned."},
-  {k: "measure", q: "Is it affecting measurement?", req: true,
-   hint: "Which KPI, report or test result is wrong or can't be measured, and roughly by how much? Start with \"No\" if it isn't."},
-  {k: "impact", q: "What happens if it is not fixed?", req: true,
-   hint: "Customers, revenue, cost or risk – rough numbers are fine."},
-  {k: "when", q: "When is it needed by, and why that date?", req: false, hint: "Optional."},
-  {k: "work", q: "Is there a workaround today?", req: false, hint: "Optional."},
-  {k: "who", q: "Your name and team, and who owns the use case", req: true, hint: ""}];
-const VAGUE = /^\s*(because\s+)?((we|i)\s+)?(really\s+)?(need|want|require)s?\s+(it|this|that|the data)?\s*[.!]*\s*$|^\s*(asap|urgent|important|very important|critical|business need|business critical|needed|required|n\/?a|tbc|tbd|none|nothing|see above|as above|-+)\s*[.!]*\s*$/i;
-function reportWeak(k, v) {
-  if (k === "measure" && /^no\b/i.test(v)) return "";
-  if (k === "who") return v.length < 5 ? "say who you are and who owns the use case" : "";
-  if (!v) return "this one is needed";
+  {k: "wrong", q: "What looks wrong?", type: "text",
+   hint: "An example value or record, and what you expected instead."},
+  {k: "uses", q: "Which use case is it holding up, and why does it matter?", type: "text",
+   hint: "Name the audience, journey, campaign or report, and what it costs the business while it's wrong."},
+  {k: "measure", q: "Is it affecting measurement?", type: "choice", opts: ["Yes", "No", "Not sure"],
+   hint: "If yes, which KPI or report?"},
+  {k: "who", q: "Your name and team", type: "line", hint: ""}];
+const VAGUE = /^\s*(because\s+)?((we|i)\s+)?(really\s+)?(need|want|require)s?\s+(it|this|that|the data)?\s*[.!]*\s*$|^\s*(asap|urgent|important|very important|critical|business need|business critical|needed|required|n\/?a|tbc|tbd|none|nothing|see above|as above|test|testing|-+)\s*[.!]*\s*$/i;
+// A real word has a vowel; "gfsdg" and "gdfgdfgsdf" don't.
+const realWords = v => (v.match(/[a-z]{2,}/gi) || []).filter(w => /[aeiouy]/i.test(w)).length;
+function reportWeak(k, v, detail) {
+  v = (v || "").trim();
+  if (k === "measure") {
+    if (!v) return "Choose Yes, No or Not sure.";
+    return v === "Yes" && realWords(detail || "") < 1 ? "Say which KPI or report." : "";
+  }
+  if (!v) return "Please fill this in.";
+  if (k === "who") return realWords(v) < 1 ? "Please give your name." : "";
   if (VAGUE.test(v) || /^because (we|i) need (it|this)\b/i.test(v))
-    return "please be specific – \"because we need it\" isn't enough to put a fix ahead of others";
-  if (v.length < 25 || v.split(/\s+/).length < 5) return "please add a little more detail – a sentence or two";
+    return "Please be specific – \"because we need it\" isn't enough to put a fix ahead of others.";
+  if (realWords(v) < 3) return "Please write a short sentence – a few real words.";
   return "";
 }
 function reportText(f, o, s, ans, slim) {
@@ -1106,7 +1106,6 @@ function reportText(f, o, s, ans, slim) {
   const queries = sqlParts(o.sql).filter(p => !SQL_NOT_IN.test(p));
   const notIn = sqlParts(o.sql).filter(p => SQL_NOT_IN.test(p)).map(p => p.match(SQL_NOT_IN)[1]);
   const a = k => (ans[k] || "").trim() || "(not given)";
-  const q = k => REPORT_QS.find(r => r.k === k).q;
   return [
     "This is a report from the Data Dictionary Explorer.",
     "I found a fault on, or wish to raise a query about, the data quality of this data point.", "",
@@ -1119,8 +1118,10 @@ function reportText(f, o, s, ans, slim) {
     `Explorer page: ${location.href}`, `(built ${M.built} from ${M.workbook})`, "",
     "2. WHAT LOOKS WRONG", a("wrong"), "",
     "3. BUSINESS JUSTIFICATION",
-    ...["why", "uses", "measure", "impact", "when", "work"].flatMap(k => [q(k), a(k), ""]),
-    "Reported by / use-case owner", a("who"), "",
+    "Use case it holds up, and why it matters:", a("uses"), "",
+    `Affecting measurement: ${a("measure")}${ans.measureDetail ? " – " + ans.measureDetail : ""}`,
+    `Needed by: ${ans.when || "(not given)"}`,
+    `Reported by: ${a("who")}`, "",
     "4. TRIAGE (for the data team – please leave blank)",
     "Received:", "Triaged by:",
     "Priority: P1 blocks a live use case | P2 blocks a planned use case | P3 measurement or reporting only | P4 nice to have",
@@ -1135,27 +1136,50 @@ function reportBox(f, o, s) {
   const id = "r" + Math.random().toString(36).slice(2);
   REPORT[id] = {f, o, s};
   const to = [M.reportTo, ...(M.reportCc || [])].join(", ");
+  const field = r => r.type === "choice"
+    ? `<div class="rchoice">${r.opts.map(x => `<label><input type="radio" name="${id}-${r.k}" data-q="${r.k}" value="${h(x)}"> ${h(x)}</label>`).join("")}</div><input type="text" data-q="measureDetail" placeholder="${h(r.hint)}">`
+    : r.type === "line" ? `<input type="text" data-q="${r.k}">`
+    : `${r.hint ? `<span class="sub">${h(r.hint)}</span>` : ""}<textarea data-q="${r.k}" rows="3"></textarea>`;
   return `<details class="reportform" data-report="${id}"><summary>Report a problem with this data</summary>
-    <p class="sub">We can't fix everything, so fixes go first to data that holds up a real use case. Please answer every question marked *: a report that only says "because we need it" can't be prioritised. The field's details, sample values and SQL are added for you.</p>
-    ${REPORT_QS.map(r => `<label><b>${h(r.q)}${r.req ? " *" : ""}</b>${r.hint ? `<span class="sub">${h(r.hint)}</span>` : ""}<textarea data-q="${r.k}" rows="${r.k === "who" || !r.req ? 2 : 3}"></textarea></label>`).join("")}
+    <p class="sub">We can't fix everything, so fixes go first to data that holds up a real use case. Four quick questions; the field's details, sample values and SQL are added for you.</p>
+    ${REPORT_QS.map(r => `<div class="rq" data-rq="${r.k}"><b>${h(r.q)} *</b>${field(r)}<span class="err"></span></div>`).join("")}
+    <div class="rq"><b>Needed by</b> <span class="sub">(optional)</span> <input type="date" data-q="when"></div>
     <div class="report"><button class="go" data-send="web">Email it – Outlook on the web</button><button class="go" data-send="app">Email it – my email app</button><button data-send="copy">Copy the report</button><span class="rmsg"></span></div>
     <p class="sub">It goes to ${h(to)}. If the wrong email program opens, use Outlook on the web.</p></details>`;
 }
+function reportRead(box) {
+  const ans = {};
+  box.querySelectorAll("[data-q]").forEach(el => {
+    if (el.type === "radio") { if (el.checked) ans[el.dataset.q] = el.value; }
+    else ans[el.dataset.q] = el.value.trim();
+  });
+  return ans;
+}
+// Each question says what is missing right under it; once a send has been tried,
+// the messages update as the reporter types.
+function reportCheck(box) {
+  const ans = reportRead(box);
+  let first = null;
+  for (const r of REPORT_QS) {
+    const why = reportWeak(r.k, ans[r.k], ans.measureDetail);
+    const q = box.querySelector(`[data-rq="${r.k}"]`);
+    q.classList.toggle("bad", !!why);
+    q.querySelector(".err").textContent = why;
+    if (why && !first) first = q.querySelector("textarea,input");
+  }
+  return {ans, first};
+}
+document.addEventListener("input", ev => {
+  const box = ev.target.closest && ev.target.closest("[data-report].tried");
+  if (box) reportCheck(box);
+});
 document.addEventListener("click", ev => {
   const b = ev.target.closest("button[data-send]");
   if (!b) return;
   const box = b.closest("[data-report]"), R = REPORT[box.dataset.report], msg = box.querySelector(".rmsg");
-  const ans = {};
-  let first = null;
-  box.querySelectorAll("textarea[data-q]").forEach(t => { ans[t.dataset.q] = t.value.trim(); t.classList.remove("bad"); });
-  for (const r of REPORT_QS) {
-    const why = r.req ? reportWeak(r.k, ans[r.k] || "") : "";
-    if (!why) continue;
-    const t = box.querySelector(`textarea[data-q="${r.k}"]`);
-    t.classList.add("bad");
-    if (!first) { first = t; msg.className = "rmsg"; msg.textContent = `${r.q} – ${why}`; }
-  }
-  if (first) { first.focus(); return; }
+  box.classList.add("tried");
+  const {ans, first} = reportCheck(box);
+  if (first) { msg.className = "rmsg"; msg.textContent = "Please fix the boxes marked in red."; first.focus(); return; }
   const subject = `Data quality report: ${fieldLabel(R.f)} (${R.f.path}) – ${R.s.name}, ${M.label}`;
   const full = reportText(R.f, R.o, R.s, ans, false);
   const enc = encodeURIComponent, cc = M.reportCc || [];
