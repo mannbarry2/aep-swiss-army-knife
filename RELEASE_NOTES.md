@@ -48,6 +48,7 @@ Fixes and new features in the Data Dictionary and the Explorer (v0.7.0):
 - **One dictionary in the folder:** a second run on the same day archives the first, and a workbook left open in Excel is waited for rather than left beside the new one.
 - **Older workbooks archived too (v3.4.31):** a workbook from before November 13, named by the sandbox (`roi-prod`) rather than its title, is now archived like any other instead of staying beside the new one.
 - **Sandboxes with over 300 schemas (v3.4.31):** Adobe's "next page" link for these asked for 301 schemas a page, which Adobe itself then refused, so the run stopped before collecting anything. The page size is now capped at 300, and a schema returned twice is listed once.
+- **Explorer tab titles (Explorer v0.7.1):** the browser tab now leads with what you're looking at and the full sandbox name ("Acme UK Prod – Data Dictionary Explorer", or a field's name then the sandbox) instead of "Data Dictionary Explorer – Prod".
 
 ### SQL to check it, one table at a time
 

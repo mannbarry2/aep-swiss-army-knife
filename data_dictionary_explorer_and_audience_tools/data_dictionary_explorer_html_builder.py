@@ -49,8 +49,8 @@ from data_dictionary_explorer_and_audience_tools import dictionary_colours as co
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.7.0"
-SCRIPT_DATE = "2026-11-24"
+SCRIPT_VERSION = "0.7.1"
+SCRIPT_DATE = "2026-11-26"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
 RAW_PQL_MAX = 60_000        # characters of raw rule kept per audience (the rest is in the PQL file)
@@ -310,7 +310,11 @@ def build_model(wbk: dict, pql: dict, workbook_name: str, label: str = "") -> di
 
     meta = wbk["meta"]
     title = meta.get("title") or ""
-    label = label or (title.split("–", 1)[1].strip() if "–" in title else "")
+    # v0.7.1: the file's name carries the full sandbox title ('Acme UK Prod');
+    # the workbook's own title can carry Adobe's bare sandbox title ('Prod').
+    named = re.match(r"Data Dictionary - (.+?) - \d{4}-\d{2}-\d{2}", workbook_name or "")
+    label = label or (named.group(1) if named else "") or (
+        title.split("–", 1)[1].strip() if "–" in title else "")
     version = re.search(r"v(\d+\.\d+\.\d+)", title)
     return {"meta": {"title": title, "label": label, "version": version.group(1) if version else "",
                      "generated": meta.get("generated"),
@@ -341,7 +345,7 @@ def render_html(model: dict) -> str:
     data = json.dumps(model, ensure_ascii=False, separators=(",", ":"), default=str)
     data = data.replace("</", "<\\/")
     label = model["meta"]["label"] or "Data Dictionary"
-    return (PAGE.replace("{{TITLE}}", html.escape(f"Data Dictionary Explorer – {label}"))
+    return (PAGE.replace("{{TITLE}}", html.escape(f"{label} – Data Dictionary Explorer"))
                 .replace("{{AUTHOR}}", html.escape(SCRIPT_AUTHOR))
                 .replace("/*{{PALETTE}}*/", palette_css())
                 .replace("/*{{DATA}}*/", data))
@@ -1503,7 +1507,10 @@ function route() {
   Object.keys(TABLES).forEach(id => FILTERS.find(f => f.id === id) ? applyFilter(id) : drawTable(id));
   window.scrollTo(0, 0);
   requestAnimationFrame(drawLineage);
-  document.title = (app.querySelector("h1") ? app.querySelector("h1").textContent + " – " : "") + `Data Dictionary Explorer – ${M.label}${M.version ? " – v" + M.version : ""}`;
+  // v0.7.1: short enough for a browser tab -- what you are looking at, then
+  // which sandbox; the start page is just the sandbox and the tool's name.
+  const h1 = app.querySelector("h1");
+  document.title = kind && h1 ? `${h1.textContent.trim()} – ${M.label}` : `${M.label} – Data Dictionary Explorer`;
 }
 /* light / dark / follow the computer; ?theme=light also works */
 const THEMES = ["auto", "light", "dark"];

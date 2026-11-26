@@ -63,7 +63,11 @@ m["schemas"][0]["desc"] = "</script><b>x</b>"
 page = ex.render_html(m)
 block = page.split('id="dd-data">', 1)[1].split("</script>", 1)[0]
 check("data block survives a '</script>' in a description", "<\\/script>" in block and json.loads(block.replace("<\\/", "</")))
-check("page title names the sandbox", "<title>Data Dictionary Explorer – ROI Prod</title>" in page)
+check("page title names the sandbox first", "<title>ROI Prod – Data Dictionary Explorer</title>" in page)
+named = ex.build_model(dict(wbk, meta=dict(wbk["meta"], title="Data Dictionary v3.4.30 – Prod")), {},
+                       "Data Dictionary - Acme UK Prod - 2026-11-24.xlsx")
+check("label: the file name's full sandbox title beats Adobe's bare 'Prod'", named["meta"]["label"] == "Acme UK Prod",
+      named["meta"]["label"])
 check("author is Barry, not a library", 'content="Barry Mann (barrymann.com)"' in page)
 wbk_aa = dict(wbk, schemas=[dict(wbk["schemas"][0], **{"Adobe Analytics": "Yes"})])
 check("Adobe Analytics flag read from the Schemas tab", ex.build_model(wbk_aa, {}, "x")["schemas"][0]["aa"]
