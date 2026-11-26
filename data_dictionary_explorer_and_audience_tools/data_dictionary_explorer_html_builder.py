@@ -52,7 +52,7 @@ from data_dictionary_explorer_and_audience_tools import dictionary_colours as co
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.8.3"
+SCRIPT_VERSION = "0.8.4"
 SCRIPT_DATE = "2026-11-26"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
@@ -1064,16 +1064,19 @@ function sqlBlocks(sql) {
     ? `<p class="sub sqlnot">${h(p.match(SQL_NOT_IN)[1])}: <b>field not in this table</b></p>`
     : `<div class="copyrow"><pre class="code">${h(p)}</pre>${copyBtn(p)}</div>`).join("")}</details>`;
 }
-/* Report a data problem (v0.8.1, v0.8.2). We can't fix everything, so a report must say
-   what is wrong AND make the business case: the use case it holds up and why it
-   matters, and whether it affects measurement. Four questions, checked as they
-   are answered: each box says what is missing right under it, and "because we
-   need it" or keyboard-mash is turned back. Then one orderly email: the data
-   point (filled in for you, with sample values), what looks wrong, the business
-   justification, a triage block for the data team, and the SQL.
-   Sending: "Outlook on the web" opens Outlook in the browser whatever mail app
-   the computer has; "my email app" uses the computer's default (a mailto: link,
-   set in Windows > Settings > Apps > Default apps); "Copy" for anything else.
+/* AEP Data Quality Anomaly Report (v0.8.x). We can't fix everything, so a report
+   says what is wrong AND makes the business case: the use case it holds up and
+   whether it affects measurement. Three questions; each just has to be answered
+   (v0.8.4: no word counts). The reporter's own words come first, then the data
+   point (filled in for you, with sample values), a triage block for the data
+   team, and the SQL. No page link (the page is a file on the reporter's own
+   computer): the Explorer's version and build time say what they were seeing.
+   Sending (v0.8.4) is through Outlook on the web, whatever mail app the computer
+   has (the default one was an old client). "Coloured" copies a formatted email
+   (colours, a link to Query Service, the SQL in a box) and opens a new email to
+   paste it into; "plain text" puts the whole report in the email for you.
+   Adobe has no link that opens Query Service with a query filled in, so the SQL
+   travels in the email, ready to copy.
    The addresses come from the build (--report-to / --report-cc), never the code. */
 const REPORT = {};
 const REPORT_QS = [
@@ -1082,59 +1085,98 @@ const REPORT_QS = [
   {k: "uses", q: "Which use case is it holding up, and why does it matter?", type: "text",
    hint: "Name the audience, journey, campaign or report, and what it costs the business while it's wrong."},
   {k: "measure", q: "Is it affecting measurement?", type: "choice", opts: ["Yes", "No", "Not sure"],
-   hint: "If yes, which KPI or report?"}];
-// v0.8.2: no name box -- the email already says who sent it. A free-form box
-// takes anything else instead, and is optional.
-const VAGUE = /^\s*(because\s+)?((we|i)\s+)?(really\s+)?(need|want|require)s?\s+(it|this|that|the data)?\s*[.!]*\s*$|^\s*(asap|urgent|important|very important|critical|business need|business critical|needed|required|n\/?a|tbc|tbd|none|nothing|see above|as above|test|testing|-+)\s*[.!]*\s*$/i;
-// A real word has a vowel; "gfsdg" and "gdfgdfgsdf" don't.
-const realWords = v => (v.match(/[a-z]{2,}/gi) || []).filter(w => /[aeiouy]/i.test(w)).length;
-function reportWeak(k, v, detail) {
+   hint: "If yes, which KPI or report? (optional)"}];
+function reportWeak(k, v) {
   v = (v || "").trim();
-  if (k === "measure") {
-    if (!v) return "Choose Yes, No or Not sure.";
-    return v === "Yes" && realWords(detail || "") < 1 ? "Say which KPI or report." : "";
-  }
-  if (!v) return "Please fill this in.";
-  if (VAGUE.test(v) || /^because (we|i) need (it|this)\b/i.test(v))
-    return "Please be specific – \"because we need it\" isn't enough to put a fix ahead of others.";
-  if (realWords(v) < 3) return "Please write a short sentence – a few real words.";
-  return "";
+  if (k === "measure") return v ? "" : "Choose Yes, No or Not sure.";
+  return v ? "" : "Please fill this in.";
 }
-function reportText(f, o, s, ans, slim) {
-  const ds = s.ds.map(d => D.datasets[d]).map(d => `${d.name}${d.table ? ` (table ${d.table})` : ""}`);
-  const top = String(o.top || "").split(" | ").filter(Boolean);
-  const queries = sqlParts(o.sql).filter(p => !SQL_NOT_IN.test(p));
-  const notIn = sqlParts(o.sql).filter(p => SQL_NOT_IN.test(p)).map(p => p.match(SQL_NOT_IN)[1]);
-  const a = k => (ans[k] || "").trim() || "(not given)";
-  // v0.8.3: the reporter's own words come first -- a mail app that cuts a long
-  // email short then loses the SQL, never the report. No page link (it is a
-  // file on the reporter's own computer); the Explorer's version and build
-  // time say which data they were looking at.
+const QS_URL = "https://experience.adobe.com/#/platform/query";
+function reportParts(f, o, s) {
+  const sp = sqlParts(o.sql);
+  return {
+    ds: s.ds.map(d => D.datasets[d]).map(d => ({name: d.name || d.table, table: d.table})),
+    top: String(o.top || "").split(" | ").filter(Boolean),
+    queries: sp.filter(p => !SQL_NOT_IN.test(p)),
+    notIn: sp.filter(p => SQL_NOT_IN.test(p)).map(p => p.match(SQL_NOT_IN)[1]),
+    cov: num(o.cov) === null ? "unknown" : fmt(o.cov, 0) + "% of the records sampled",
+    seen: `Data Dictionary Explorer${M.explorer ? " v" + M.explorer : ""}, built ${M.built}, from ${M.workbook}${M.version ? ` (Data Dictionary v${M.version})` : ""}`};
+}
+const TRIAGE = [["Received", ""], ["Triaged by", ""],
+  ["Priority", "P1 blocks a live use case | P2 blocks a planned use case | P3 measurement or reporting only | P4 nice to have"],
+  ["Decision", "Fix | Won't fix | Need more information"], ["Root cause", ""], ["Target date", ""], ["Ticket", ""]];
+function reportText(f, o, s, ans) {
+  const P = reportParts(f, o, s), a = k => (ans[k] || "").trim() || "(not given)";
+  const head = t => [t, "-".repeat(t.length)];
   return [
-    "AEP DATA QUALITY ANOMALY REPORT", "",
+    "AEP DATA QUALITY ANOMALY REPORT", "===============================", "",
     "This is a report from the Data Dictionary Explorer.",
     "I found a fault on, or wish to raise a query about, the data quality of this data point.", "",
-    "1. WHAT LOOKS WRONG", a("wrong"), "",
-    "2. BUSINESS JUSTIFICATION",
+    ...head("1. WHAT LOOKS WRONG"), a("wrong"), "",
+    ...head("2. BUSINESS JUSTIFICATION"),
     "Use case it holds up, and why it matters:", a("uses"), "",
-    `Affecting measurement: ${a("measure")}${ans.measureDetail ? " – " + ans.measureDetail : ""}`,
-    `Needed by: ${ans.when || "(not given)"}`,
-    "Anything else:", ans.notes || "(nothing added)", "",
-    "3. THE DATA POINT",
-    `Field: ${f.path}`, `Name: ${fieldLabel(f)}`, `Schema: ${s.name}`, `Sandbox: ${M.label}`,
-    `Datasets: ${ds.join("; ") || "none"}`,
-    `Filled in: ${num(o.cov) === null ? "unknown" : fmt(o.cov, 0) + "% of the records sampled"}`,
-    `Sample data (most common values, personal data hidden): ${top.length ? top.slice(0, slim ? 3 : 10).join(" | ") : "none in the sample"}`,
-    ...(notIn.length ? [`Not in these tables: ${notIn.join("; ")}`] : []),
-    `Seen in: Data Dictionary Explorer${M.explorer ? " v" + M.explorer : ""}, built ${M.built}, from ${M.workbook}${M.version ? ` (Data Dictionary v${M.version})` : ""}`, "",
-    "4. TRIAGE (for the data team – please leave blank)",
-    "Received:", "Triaged by:",
-    "Priority: P1 blocks a live use case | P2 blocks a planned use case | P3 measurement or reporting only | P4 nice to have",
-    "Decision: Fix | Won't fix | Need more information",
-    "Root cause:", "Target date:", "Ticket:", "",
-    "5. SQL TO SEE IT YOURSELF (paste into Query Service)",
-    ...(slim ? ["(on the Explorer page above, under \"SQL to check it yourself\")"]
-             : queries.length ? queries.flatMap(x => [x, ""]) : ["(no SQL for this field)"])].join("\r\n");
+    `Affecting measurement:  ${a("measure")}${ans.measureDetail ? " – " + ans.measureDetail : ""}`,
+    `Needed by:              ${ans.when || "(not given)"}`,
+    ...(ans.notes ? ["", "Anything else:", ans.notes] : []), "",
+    ...head("3. THE DATA POINT"),
+    `Field:      ${f.path}`, `Name:       ${fieldLabel(f)}`, `Schema:     ${s.name}`, `Sandbox:    ${M.label}`,
+    `Datasets:   ${P.ds.map(d => d.name + (d.table ? ` (table ${d.table})` : "")).join("; ") || "none"}`,
+    `Filled in:  ${P.cov}`,
+    `Sample data (most common values, personal data hidden):`, ...(P.top.length ? P.top.map(v => "  • " + v) : ["  none in the sample"]),
+    ...(P.notIn.length ? [`Not in these tables: ${P.notIn.join("; ")}`] : []),
+    `Seen in:    ${P.seen}`, "",
+    ...head("4. TRIAGE (for the data team – please leave blank)"),
+    ...TRIAGE.map(([k, v]) => `${(k + ":").padEnd(12)}${v}`), "",
+    ...head("5. SQL TO SEE IT YOURSELF"),
+    `Open Query Service (${QS_URL}), switch to the ${M.label} sandbox, and paste:`, "",
+    ...(P.queries.length ? P.queries.flatMap(x => [x, ""]) : ["(no SQL for this field)"])].join("\r\n");
+}
+// The coloured email: inline styles only, which is all email programs keep.
+function reportHtml(f, o, s, ans) {
+  const P = reportParts(f, o, s), e = v => h(v == null ? "" : v).replace(/\r?\n/g, "<br>");
+  const a = k => (ans[k] || "").trim() ? e(ans[k]) : '<span style="color:#8a93a3">(not given)</span>';
+  const C = {head: "#1F4E78", accent: "#C55A11", line: "#d9dee6", soft: "#f3f5f8", muted: "#5d6678"};
+  const H = t => `<h3 style="margin:18px 0 6px;padding-bottom:3px;border-bottom:2px solid ${C.accent};color:${C.accent};font-size:15px">${t}</h3>`;
+  const row = (k, v) => `<tr><td style="padding:3px 12px 3px 0;color:${C.muted};vertical-align:top;white-space:nowrap">${k}</td><td style="padding:3px 0">${v}</td></tr>`;
+  const pill = {Yes: ["#fde2dd", "#b42318"], No: ["#dcf3e4", "#1e7b45"], "Not sure": ["#fff1d6", "#8a5a00"]}[ans.measure] || ["#eceef2", "#5d6678"];
+  const box = t => `<div style="background:${C.soft};border-left:4px solid ${C.head};padding:8px 12px;margin:4px 0 8px">${t}</div>`;
+  return `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.45;color:#1c2230;max-width:760px">
+<div style="background:${C.head};color:#fff;padding:12px 16px;border-radius:6px 6px 0 0"><div style="font-size:18px;font-weight:700">AEP Data Quality Anomaly Report</div>
+<div style="font-size:13px;opacity:.9">${e(fieldLabel(f))} · ${e(s.name)} · ${e(M.label)}</div></div>
+<div style="border:1px solid ${C.line};border-top:0;padding:4px 16px 14px;border-radius:0 0 6px 6px">
+<p>This is a report from the Data Dictionary Explorer.<br>I found a fault on, or wish to raise a query about, the data quality of this data point.</p>
+${H("1. What looks wrong")}${box(a("wrong"))}
+${H("2. Business justification")}<div style="color:${C.muted};font-size:13px">Use case it holds up, and why it matters</div>${box(a("uses"))}
+<table style="border-collapse:collapse;font-size:14px">${row("Affecting measurement", `<span style="background:${pill[0]};color:${pill[1]};font-weight:700;border-radius:10px;padding:1px 9px">${e(ans.measure || "?")}</span>${ans.measureDetail ? " " + e(ans.measureDetail) : ""}`)}
+${row("Needed by", ans.when ? e(ans.when) : '<span style="color:#8a93a3">(not given)</span>')}${ans.notes ? row("Anything else", e(ans.notes)) : ""}</table>
+${H("3. The data point")}<table style="border-collapse:collapse;font-size:14px">
+${row("Field", `<code style="font-family:Consolas,monospace;font-size:13px">${e(f.path)}</code>`)}${row("Name", e(fieldLabel(f)))}${row("Schema", e(s.name))}${row("Sandbox", e(M.label))}
+${row("Datasets", P.ds.map(d => `${e(d.name)}${d.table ? ` <span style="color:${C.muted}">(table <code style="font-family:Consolas,monospace;font-size:13px">${e(d.table)}</code>)</span>` : ""}`).join("<br>") || "none")}
+${row("Filled in", e(P.cov))}
+${row("Sample data", P.top.length ? P.top.map(v => `<span style="display:inline-block;background:${C.soft};border:1px solid ${C.line};border-radius:4px;padding:0 6px;margin:0 4px 3px 0;font-family:Consolas,monospace;font-size:12.5px;white-space:pre">${e(v)}</span>`).join("") + `<div style="color:${C.muted};font-size:12px">Most common values, personal data hidden</div>` : "none in the sample")}
+${P.notIn.length ? row("Not in these tables", e(P.notIn.join("; "))) : ""}${row("Seen in", `<span style="color:${C.muted}">${e(P.seen)}</span>`)}</table>
+${H("4. Triage <span style=\"font-weight:400;color:#5d6678;font-size:13px\">(for the data team – please leave blank)</span>")}
+<table style="border-collapse:collapse;font-size:14px;width:100%">${TRIAGE.map(([k, v]) => `<tr><td style="border:1px solid ${C.line};background:${C.soft};padding:4px 8px;width:120px;font-weight:600">${k}</td><td style="border:1px solid ${C.line};padding:4px 8px;color:${C.muted}">${e(v)}</td></tr>`).join("")}</table>
+${H("5. SQL to see it yourself")}<p style="margin:4px 0 8px"><a href="${QS_URL}" style="color:#0563C1;font-weight:600">Open Query Service</a>, switch to the <b>${e(M.label)}</b> sandbox, and paste:</p>
+${P.queries.length ? P.queries.map(q => `<pre style="background:#f2f4f7;border:1px solid ${C.line};border-radius:6px;padding:8px 10px;font-family:Consolas,monospace;font-size:12.5px;white-space:pre-wrap;margin:0 0 8px">${h(q)}</pre>`).join("") : "<p>(no SQL for this field)</p>"}
+</div></div>`;
+}
+// Copy formatted text: a hidden editable block, selected and copied, carries the
+// colours into Outlook or Teams; it works from a file page, where the async
+// clipboard often isn't allowed, and stays inside the click (so the new tab opens).
+function copyRich(html, text) {
+  const d = document.createElement("div");
+  d.contentEditable = "true";
+  d.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+  d.innerHTML = html;
+  document.body.appendChild(d);
+  const r = document.createRange(); r.selectNodeContents(d);
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  sel.removeAllRanges(); d.remove();
+  if (!ok && navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+  return ok;
 }
 function reportBox(f, o, s) {
   if (!M.reportTo) return "";
@@ -1143,15 +1185,14 @@ function reportBox(f, o, s) {
   const to = [M.reportTo, ...(M.reportCc || [])].join(", ");
   const field = r => r.type === "choice"
     ? `<div class="rchoice">${r.opts.map(x => `<label><input type="radio" name="${id}-${r.k}" data-q="${r.k}" value="${h(x)}"> ${h(x)}</label>`).join("")}</div><input type="text" data-q="measureDetail" placeholder="${h(r.hint)}">`
-    : r.type === "line" ? `<input type="text" data-q="${r.k}">`
     : `${r.hint ? `<span class="sub">${h(r.hint)}</span>` : ""}<textarea data-q="${r.k}" rows="3"></textarea>`;
   return `<details class="reportform" data-report="${id}"><summary>AEP Data Quality Anomaly Report – report a problem with this data</summary>
     <p class="sub">We can't fix everything, so fixes go first to data that holds up a real use case. Three quick questions; the field's details, sample values and SQL are added for you.</p>
     ${REPORT_QS.map(r => `<div class="rq" data-rq="${r.k}"><b>${h(r.q)} *</b>${field(r)}<span class="err"></span></div>`).join("")}
-    <div class="rq"><b>Anything else?</b> <span class="sub">(optional) Anything that would help us look into it.</span><textarea data-q="notes" rows="3"></textarea></div>
+    <div class="rq"><b>Anything else?</b> <span class="sub">(optional) Anything that would help us look into it.</span><textarea data-q="notes" rows="2"></textarea></div>
     <div class="rq"><b>Needed by</b> <span class="sub">(optional)</span> <input type="date" data-q="when"></div>
-    <div class="report"><button class="go" data-send="web">Email it – Outlook on the web</button><button class="go" data-send="app">Email it – my email app</button><button data-send="copy">Copy the report</button><span class="rmsg"></span></div>
-    <p class="sub">It goes to ${h(to)}. If the wrong email program opens, use Outlook on the web.</p></details>`;
+    <div class="report"><button class="go" data-send="rich">Email it (coloured)</button><button class="go" data-send="plain">Email it (plain text)</button><button data-send="copy">Copy the report</button><span class="rmsg"></span></div>
+    <p class="sub">Both open a new email in Outlook on the web, to ${h(to)}. <b>Coloured</b> copies the report for you – press <b>Ctrl+V</b> in the new email to paste it. <b>Plain text</b> puts it in the email for you.</p></details>`;
 }
 function reportRead(box) {
   const ans = {};
@@ -1161,13 +1202,13 @@ function reportRead(box) {
   });
   return ans;
 }
-// Each question says what is missing right under it; once a send has been tried,
+// An unanswered question says so right under it; once a send has been tried,
 // the messages update as the reporter types.
 function reportCheck(box) {
   const ans = reportRead(box);
   let first = null;
   for (const r of REPORT_QS) {
-    const why = reportWeak(r.k, ans[r.k], ans.measureDetail);
+    const why = reportWeak(r.k, ans[r.k]);
     const q = box.querySelector(`[data-rq="${r.k}"]`);
     q.classList.toggle("bad", !!why);
     q.querySelector(".err").textContent = why;
@@ -1185,27 +1226,24 @@ document.addEventListener("click", ev => {
   const box = b.closest("[data-report]"), R = REPORT[box.dataset.report], msg = box.querySelector(".rmsg");
   box.classList.add("tried");
   const {ans, first} = reportCheck(box);
-  if (first) { msg.className = "rmsg"; msg.textContent = "Please fix the boxes marked in red."; first.focus(); return; }
+  if (first) { msg.className = "rmsg"; msg.textContent = "Please answer the questions marked in red."; first.focus(); return; }
   const subject = `AEP Data Quality Anomaly Report: ${fieldLabel(R.f)} (${R.f.path}) – ${R.s.name}, ${M.label}`;
-  const full = reportText(R.f, R.o, R.s, ans, false);
+  const text = reportText(R.f, R.o, R.s, ans), html = reportHtml(R.f, R.o, R.s, ans);
   const enc = encodeURIComponent, cc = M.reportCc || [];
-  const say = t => { msg.className = "rmsg ok"; msg.textContent = t; };
+  const say = t => { msg.className = "rmsg ok"; msg.innerHTML = t; };
+  const web = body => `https://outlook.office.com/mail/deeplink/compose?to=${enc(M.reportTo)}${cc.length ? `&cc=${enc(cc.join(";"))}` : ""}&subject=${enc(subject)}&body=${enc(body)}`;
   if (b.dataset.send === "copy") {
-    const done = () => say(`Copied – paste it into an email to ${[M.reportTo, ...cc].join(", ")}.`);
-    const fallback = () => { const ta = document.createElement("textarea"); ta.value = full; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); done(); };
-    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(full).then(done, fallback); else fallback();
+    say(copyRich(html, text) ? `Copied – paste it into an email to ${h([M.reportTo, ...cc].join(", "))}.` : "Copied as plain text.");
     return;
   }
-  // Links have a size limit (mail apps ~2,000 characters, the browser far more):
-  // when the full report won't fit, the SQL stays on the page instead.
-  const web = text => `https://outlook.office.com/mail/deeplink/compose?to=${enc(M.reportTo)}${cc.length ? `&cc=${enc(cc.join(";"))}` : ""}&subject=${enc(subject)}&body=${enc(text)}`;
-  const app = text => `mailto:${M.reportTo}?${cc.length ? `cc=${enc(cc.join(","))}&` : ""}subject=${enc(subject)}&body=${enc(text)}`;
-  const make = b.dataset.send === "web" ? web : app, cap = b.dataset.send === "web" ? 7000 : 1900;
-  let url = make(full);
-  if (url.length > cap) url = make(reportText(R.f, R.o, R.s, ans, true));
-  if (url.length > cap) { url = url.slice(0, cap).replace(/%[0-9A-F]?$/i, ""); say("The email was too long and is cut short – use Copy the report for all of it."); }
-  else say(b.dataset.send === "web" ? "Opening Outlook on the web…" : "Opening your email app…");
-  if (b.dataset.send === "web") window.open(url, "_blank", "noopener"); else location.href = url;
+  if (b.dataset.send === "rich") {
+    const ok = copyRich(html, text);
+    window.open(web(ok ? "Press Ctrl+V here to paste the report – the Data Dictionary Explorer copied it for you.\r\n\r\n" : text), "_blank", "noopener");
+    say(ok ? "<b>Now press Ctrl+V in the new email</b> to paste the coloured report." : "Couldn't copy the coloured report, so the email has it as plain text.");
+    return;
+  }
+  window.open(web(text), "_blank", "noopener");
+  say("Opening Outlook on the web…");
 });
 function pageField(i) {
   const f = D.fields[i];

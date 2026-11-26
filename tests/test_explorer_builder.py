@@ -86,29 +86,25 @@ if shutil.which("node"):
     ok = subprocess.run(["node", "--check", fh.name], capture_output=True, text=True)
     check("the page's script parses (node --check)", ok.returncode == 0, ok.stderr[-400:])
 check("per-table SQL boxes and the report form are in the page",
-      "function sqlBlocks(" in script and "function reportBox(" in script and "mailto:" in script
-      and "outlook.office.com/mail/deeplink/compose" in script)
+      "function sqlBlocks(" in script and "function reportBox(" in script
+      and "outlook.office.com/mail/deeplink/compose" in script and "function reportHtml(" in script)
 check("the report asks for the business case and has a triage block",
       all(s in script for s in ("Which use case is it holding up, and why does it matter?", "2. BUSINESS JUSTIFICATION",
                                 "Is it affecting measurement?", "4. TRIAGE", "This is a report from the Data Dictionary Explorer.",
                                 "AEP Data Quality Anomaly Report", "Anything else?"))
       and 'k: "who"' not in script)
 
-# The vague-answer check, run in node: "because we need it" is turned back.
+# v0.8.4: the check only asks that each question is answered -- no word counts.
 if shutil.which("node"):
     js = re.search(r"const REPORT_QS = .*?\nfunction reportText", script, re.S).group(0).rsplit("\nfunction reportText", 1)[0]
     probe = js + """
-const cases = [["uses", "because we need it"], ["uses", "We need it."], ["uses", "ASAP"], ["wrong", "short one"],
-  ["uses", "The weekly lapsed-customer journey can't target by area without it."], ["measure", "No"],
-  ["measure", ""], ["uses", "Store area journey is on hold until this is fixed"], ["wrong", "testing ignore"], ["wrong", "gfsdg"], ["wrong", "gdfgdfgsdf fdf fed"],
-  ["wrong", "Area code is blank for most stores"], ["measure", "Yes", ""], ["measure", "Yes", "weekly sales report"]];
-console.log(JSON.stringify(cases.map(([k, v, d]) => reportWeak(k, v, d) === "")));"""
+const cases = [["wrong", ""], ["wrong", "   "], ["wrong", "x"], ["measure", ""], ["measure", "Yes"], ["uses", "because we need it"]];
+console.log(JSON.stringify(cases.map(([k, v]) => reportWeak(k, v) === "")));"""
     with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:
         fh.write(probe)
     got = subprocess.run(["node", fh.name], capture_output=True, text=True)
-    check("vague answers turned back, real ones accepted", got.stdout.strip() == json.dumps(
-        [False, False, False, False, True, True, False, True, False, False, False, True, False, True]).replace(" ", ""),
-          got.stdout + got.stderr[-300:])
+    check("only an empty answer is turned back", got.stdout.strip() == json.dumps(
+        [False, False, True, False, True, True]).replace(" ", ""), got.stdout + got.stderr[-300:])
 
 # Reading the Summary sheet: retention lines and the completeness table.
 wb = Workbook()
