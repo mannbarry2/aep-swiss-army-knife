@@ -52,7 +52,7 @@ from data_dictionary_explorer_and_audience_tools import dictionary_colours as co
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.9.0"
+SCRIPT_VERSION = "0.9.1"
 SCRIPT_DATE = "2026-11-27"
 SCRIPT_AUTHOR = "Barry Mann"
 # The line at the foot of every page (v0.9.0): the product it belongs to. A
@@ -530,7 +530,8 @@ h1{font-size:26px;margin:4px 0 6px;line-height:1.25} h2{font-size:18px;margin:30
 .say{font-size:16px;margin:10px 0;max-width:900px} .say b{font-weight:600}
 .desc{font-size:16px;margin:10px 0;max-width:900px} .desc p{margin:0 0 8px} .desc ul{margin:0 0 8px;padding-left:22px} .desc b{font-weight:600}
 .absent{margin:10px 0;color:var(--muted, #777);font-style:italic}
-.vals td.code{font-family:Consolas,monospace;white-space:nowrap}
+/* v0.9.1: its own class -- .vals is the flex row of value chips, which laid the table out sideways */
+.validvals{width:auto;min-width:320px;max-width:680px;margin:8px 0 4px} .validvals th{cursor:default} .validvals td.code{font-family:var(--mono);white-space:nowrap}
 .big{font-size:28px;font-weight:700;line-height:1} .big small{font-size:14px;font-weight:400;color:var(--muted)}
 .copyrow{display:flex;gap:8px;align-items:flex-start} .copyrow+.copyrow,.sqlnot{margin-top:8px}
 .report{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px} .report button.go{border-color:#C55A11;color:#C55A11;font-weight:600} .report button.go:hover{background:#C55A11;color:#fff}
@@ -639,7 +640,7 @@ const valuesBlock = f => {
   const pairs = valuePairs(f.vals);
   if (!pairs.length) return "";
   return `<h2>Valid values</h2><p class="sub">The values this field is set up to hold${fieldEnum(f) ? " – and the only ones it accepts" : ""}.</p>
-    <table class="vals"><thead><tr><th>Code</th><th>Meaning</th></tr></thead><tbody>${pairs.map(([c, l]) => `<tr><td class="code">${h(c)}</td><td>${h(l || "–")}</td></tr>`).join("")}</tbody></table>`;
+    <table class="t validvals"><thead><tr><th>Code</th><th>Meaning</th></tr></thead><tbody>${pairs.map(([c, l]) => `<tr><td class="code">${h(c)}</td><td>${h(l || "–")}</td></tr>`).join("")}</tbody></table>`;
 };
 const num = v => (v === null || v === undefined || v === "") ? null : (typeof v === "number" ? v : (isNaN(+v) ? null : +v));
 const fmt = (v, dp) => { const n = num(v); return n === null ? "–" : n.toLocaleString("en-GB", {maximumFractionDigits: dp ?? 1}); };

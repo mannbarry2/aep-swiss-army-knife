@@ -47,6 +47,7 @@ For the data-fill exercise (data democracy): what people write about the data no
 - **Field notes:** the note written beside a field's description in the schema editor is a new **Note** column on every schema tab and the Field Index, and a Note panel on the field's page in the Explorer.
 - **Valid values:** a field's set of valid values is a new **Valid values (code = label)** column, for example `ACTIVE = Active; STOPPED = Stopped`. The Explorer shows it as a table of codes and their meanings. Fields that only accept these values are still flagged as a fixed list.
 - **Description absent:** in the Explorer, a field, schema, dataset or audience with no description says so. Each list has a **Description absent** filter, and the Fields page counts how many fields have a description.
+- **Valid values laid out properly (Explorer v0.9.1):** the Code / Meaning table sat sideways, with its heading beside the values; it now reads top to bottom like the other tables.
 - **No longer a prototype (Explorer v0.9.0):** the PROTOTYPE label is gone. The foot of the workbook and of every Explorer page names the product it belongs to instead of a personal website or code repository.
 
 ---

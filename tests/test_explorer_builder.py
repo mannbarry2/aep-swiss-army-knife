@@ -86,6 +86,7 @@ check("valid values read from the schema tab when the index has none", fm["vals"
 check("description keeps its line breaks", "\n- Active" in fm["desc"], fm["desc"])
 check("page says when a description is absent", "Description absent" in page)
 check("page draws valid values and notes", "function" in page and "valuesBlock" in page and "<h3 style=\"margin-top:0\">Note</h3>" in page)
+check("valid values table has its own class, not the chip row's .vals", '<table class="t validvals">' in page and '<table class="vals">' not in page)
 check("lists can filter to the absent descriptions", page.count('label: "Description absent"') == 4, page.count('label: "Description absent"'))
 wbk_aa = dict(wbk, schemas=[dict(wbk["schemas"][0], **{"Adobe Analytics": "Yes"})])
 check("Adobe Analytics flag read from the Schemas tab", ex.build_model(wbk_aa, {}, "x")["schemas"][0]["aa"]
