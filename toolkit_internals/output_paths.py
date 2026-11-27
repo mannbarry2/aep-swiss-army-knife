@@ -85,6 +85,11 @@ def client_credit(name: str, config_file: Path = CONFIG_FILE) -> str:
     return str((clients(config_file).get(name) or {}).get("credit") or "").strip()
 
 
+def client_setting(name: str, key: str, config_file: Path = CONFIG_FILE) -> str:
+    """One of a client's own settings in config.json (e.g. 'usage_url'); '' when absent."""
+    return str((clients(config_file).get(name) or {}).get(key) or "").strip()
+
+
 def client_for_path(path: Path, config_file: Path = CONFIG_FILE) -> str:
     """The client whose output folder holds `path`, or ''."""
     try:

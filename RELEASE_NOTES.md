@@ -39,7 +39,7 @@
 
 ## November 27, 2026
 
-**Release date: November 27, 2026** · v3.5.0 · Explorer v0.9.0 – v0.10.0
+**Release date: November 27, 2026** · v3.5.0 · Explorer v0.9.0 – v0.10.1
 
 For the data-fill exercise (data democracy): what people write about the data now shows up in full.
 
@@ -48,7 +48,7 @@ For the data-fill exercise (data democracy): what people write about the data no
 - **Valid values:** a field's set of valid values is a new **Valid values (code = label)** column, for example `ACTIVE = Active; STOPPED = Stopped`. The Explorer shows it as a table of codes and their meanings. Fields that only accept these values are still flagged as a fixed list.
 - **Description absent:** in the Explorer, a field, schema, dataset or audience with no description says so. Each list has a **Description absent** filter, and the Fields page counts how many fields have a description.
 - **Valid values laid out properly (Explorer v0.9.1):** the Code / Meaning table sat sideways, with its heading beside the values; it now reads top to bottom like the other tables.
-- **Who uses the Explorer (Explorer v0.10.0):** built with a usage address, the page asks each person once for their name and team (they can skip), says at the foot of every page that use is recorded, and logs each page viewed and each search, for example to a SharePoint list through a Power Automate flow. Without the address nothing is asked or sent. Setting it up: `docs/tools/data_dictionary_explorer_usage_log.md`.
+- **Who uses the Explorer (Explorer v0.10.0 – v0.10.1):** built with a Teams Workflows webhook, the page asks each person once for their name and team (they can skip), says at the foot of every page that opening it is recorded, and posts a short card to a Teams channel each time it is opened: who, which Explorer, when. Without the webhook nothing is asked or sent. Setting it up takes two minutes in Teams: `docs/tools/data_dictionary_explorer_usage_log.md`.
 - **No longer a prototype (Explorer v0.9.0):** the PROTOTYPE label is gone. The foot of the workbook and of every Explorer page names the product it belongs to instead of a personal website or code repository.
 
 ---

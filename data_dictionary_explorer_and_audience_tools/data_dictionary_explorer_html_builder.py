@@ -29,12 +29,13 @@ Usage:
     which use cases it holds up, measurement, impact), turns back vague answers,
     and builds one orderly email: the data point with sample values, the answers,
     a triage block and the SQL to paste into Query Service.
-    add --usage-url=<https url> (or set DD_USAGE_URL) to log who uses the page:
-    it asks each person once for their name and team (remembered on that
-    computer; they can skip), says on every page that use is recorded, and
-    POSTs one small JSON row per page viewed to that URL -- e.g. a Power
-    Automate flow that adds it to a SharePoint list
-    (docs/tools/data_dictionary_explorer_usage_log.md). No URL, no prompt, no log.
+    add --usage-url=<https url> (or set DD_USAGE_URL, or a client's 'usage_url' in
+    config.json) to log who uses the page: it asks each person once for their
+    name and team (remembered on that computer; they can skip), says on every
+    page that opening it is recorded, and posts one Teams card per opening to
+    that URL -- a Teams Workflows "Send webhook alerts from anyone to Teams"
+    link (docs/tools/data_dictionary_explorer_usage_log.md). No URL, no prompt,
+    no log.
 The newest "Data Dictionary - <sandbox> - *.xlsx" in any client's data_dictionary
 folder is used (toolkit_internals/output_paths.py); --client= picks one when two
 clients have the sandbox. In a client folder the page goes to
@@ -58,7 +59,7 @@ from data_dictionary_explorer_and_audience_tools import dictionary_colours as co
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.10.0"
+SCRIPT_VERSION = "0.10.1"
 SCRIPT_DATE = "2026-11-27"
 SCRIPT_AUTHOR = "Barry Mann"
 # The line at the foot of every page (v0.9.0): the product it belongs to. A
@@ -444,7 +445,8 @@ def main():
 
     # v0.10.0: usage log. The receiving URL (a Power Automate trigger carries a
     # signature) comes from the command line or environment, never the code.
-    usage_url = (opt("usage-url") or os.environ.get("DD_USAGE_URL") or "").strip()
+    usage_url = (opt("usage-url") or os.environ.get("DD_USAGE_URL")
+                 or output_paths.client_setting(output_paths.client_for_path(wb_path), "usage_url") or "").strip()
     if usage_url and not re.match(r"https://[^\s\"'<>]+$", usage_url):
         sys.exit("--usage-url must be one https:// address.")
 
@@ -455,7 +457,7 @@ def main():
     model.setdefault("meta", {})["reportTo"] = report_to
     model["meta"]["reportCc"] = report_cc if report_to else []
     model["meta"]["usageUrl"] = usage_url
-    print(f"usage log: {'on -- asks for a name, sends a row per page viewed' if usage_url else 'off (no --usage-url / DD_USAGE_URL)'}")
+    print(f"usage log: {'on -- asks for a name, posts each opening to Teams' if usage_url else 'off (no --usage-url / DD_USAGE_URL / usage_url)'}")
     print(f"report a problem: {'emails ' + report_to + (' (cc ' + ', '.join(report_cc) + ')' if report_cc else '') if report_to else 'off (no --report-to / DD_REPORT_TO)'}")
     page = render_html(model)
     if not opt("out"):      # only once the new page is built: never leave the folder empty
@@ -1774,7 +1776,9 @@ const verEl = document.getElementById("ver");
 if (M.version) { verEl.textContent = "v" + M.version; verEl.title = `Data Dictionary v${M.version}, run ${READ_AT}`; } else verEl.remove();
 /* v0.10.0: usage log. Only when the page was built with a usage URL: it asks once
    who you are (remembered on this computer; Skip stays anonymous), says on every page
-   that use is recorded, and sends one small row per page viewed. No URL, nothing sent. */
+   that opening it is recorded, and (v0.10.1) posts one Teams card per opening to a
+   Teams Workflows webhook -- openings only, so the channel is not flooded. No URL,
+   nothing sent. */
 const USAGE = M.usageUrl || "";
 const WHO_KEY = "dd-who";
 const SELFTEST = new URLSearchParams(location.search).has("selftest");
@@ -1782,27 +1786,27 @@ let WHO = null, WHO_DONE = !USAGE || SELFTEST, LAST_VIEW = "";
 try { WHO = JSON.parse(localStorage.getItem(WHO_KEY) || "null"); } catch (e) { WHO = null; }
 if (WHO) WHO_DONE = true;
 const SESSION = Math.random().toString(36).slice(2, 10);
-function logUse(event, extra) {
+/* The card text: Teams reads **bold**; names are typed by people, so strip markdown. */
+const plainMd = s => String(s || "").replace(/[*_`[\]<>#]/g, "").trim();
+function usageCard(event) {
+  const who = WHO && WHO.name ? `**${plainMd(WHO.name)}**${WHO.team ? ` (${plainMd(WHO.team)})` : ""}` : "Someone (anonymous)";
+  const what = event === "open" ? "opened" : "changed their name in";
+  return {type: "message", attachments: [{contentType: "application/vnd.microsoft.card.adaptive", content: {
+    $schema: "http://adaptivecards.io/schemas/adaptive-card.json", type: "AdaptiveCard", version: "1.4",
+    body: [{type: "TextBlock", wrap: true, text: `${who} ${what} the **${plainMd(M.label)}** Data Dictionary Explorer`},
+           {type: "TextBlock", wrap: true, isSubtle: true, spacing: "None", size: "Small",
+            text: `${new Date().toLocaleString("en-GB", {dateStyle: "medium", timeStyle: "short"})} · Explorer v${plainMd(M.explorer)} · ${plainMd(M.workbook)}`}]}}]};
+}
+function logUse(event) {
   if (!USAGE || SELFTEST) return;
-  const row = Object.assign({when: new Date().toISOString(), name: (WHO && WHO.name) || "", team: (WHO && WHO.team) || "",
-    anonymous: !(WHO && WHO.name), event, explorer: M.label, explorerVersion: M.explorer, workbook: M.workbook,
-    session: SESSION}, extra || {});
-  try { fetch(USAGE, {method: "POST", mode: "no-cors", keepalive: true, headers: {"Content-Type": "text/plain"},
-    body: JSON.stringify(row)}).catch(() => { }); } catch (e) { }
+  try { fetch(USAGE, {method: "POST", mode: "cors", keepalive: true, headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(usageCard(event))}).catch(() => { }); } catch (e) { }
 }
-function pageView() {
-  if (!USAGE || !WHO_DONE) return;
-  const parts = location.hash.replace(/^#\/?/, "").split("/");
-  const page = parts[0] || "home", item = decodeURIComponent(parts.slice(1).join("/"));
-  if (page + "|" + item === LAST_VIEW) return;      // a redraw of the same page is not a new view
-  LAST_VIEW = page + "|" + item;
-  const h1 = app.querySelector("h1");
-  logUse(page === "search" ? "search" : "view", {page, item, title: h1 ? h1.textContent.trim() : ""});
-}
+function pageView() { }       /* v0.10.1: openings only -- page views are not sent */
 function whoFoot() {
   if (!USAGE) return "";
   const who = WHO && WHO.name ? `as <b>${h(WHO.name)}</b>` : "anonymously";
-  return `<br>Use of this page is recorded (${who}, and the pages viewed) to improve the Explorer – <a href="#" data-who="1">change</a>`;
+  return `<br>Opening this page is recorded (${who}) so we can see who uses the Explorer – <a href="#" data-who="1">change</a>`;
 }
 function askWho(again) {
   if (document.querySelector(".who-back")) return;
@@ -1810,7 +1814,7 @@ function askWho(again) {
   d.className = "who-back";
   d.innerHTML = `<div class="panel who" role="dialog" aria-modal="true" aria-labelledby="who-t">
     <h2 id="who-t" style="margin-top:0">Who's using the Explorer?</h2>
-    <p class="sub">So we can see who uses it and what to improve, this page records your name and team and the pages you look at. You're asked once on this computer.</p>
+    <p class="sub">So we can see who uses it, each time you open this page your name and team are recorded. You're asked once on this computer.</p>
     <label>Your name<input id="who-name" autocomplete="name" value="${h((WHO && WHO.name) || "")}"></label>
     <label>Your team<input id="who-team" value="${h((WHO && WHO.team) || "")}"></label>
     <div class="err" id="who-err"></div>
