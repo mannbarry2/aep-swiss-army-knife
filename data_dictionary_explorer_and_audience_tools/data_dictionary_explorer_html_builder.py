@@ -59,7 +59,7 @@ from data_dictionary_explorer_and_audience_tools import dictionary_colours as co
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.10.1"
+SCRIPT_VERSION = "0.10.2"
 SCRIPT_DATE = "2026-11-27"
 SCRIPT_AUTHOR = "Barry Mann"
 # The line at the foot of every page (v0.9.0): the product it belongs to. A
@@ -1789,7 +1789,7 @@ const SESSION = Math.random().toString(36).slice(2, 10);
 /* The card text: Teams reads **bold**; names are typed by people, so strip markdown. */
 const plainMd = s => String(s || "").replace(/[*_`[\]<>#]/g, "").trim();
 function usageCard(event) {
-  const who = WHO && WHO.name ? `**${plainMd(WHO.name)}**${WHO.team ? ` (${plainMd(WHO.team)})` : ""}` : "Someone (anonymous)";
+  const who = WHO && WHO.name ? `**${plainMd(WHO.name)}**${WHO.team ? ` (${plainMd(WHO.team)})` : ""}` : "An anonymous person";
   const what = event === "open" ? "opened" : "changed their name in";
   return {type: "message", attachments: [{contentType: "application/vnd.microsoft.card.adaptive", content: {
     $schema: "http://adaptivecards.io/schemas/adaptive-card.json", type: "AdaptiveCard", version: "1.4",
@@ -1820,6 +1820,8 @@ function askWho(again) {
     <div class="err" id="who-err"></div>
     <div class="btns"><button class="go" id="who-ok">Save</button><button id="who-skip">Skip – stay anonymous</button></div></div>`;
   document.body.appendChild(d);
+  /* v0.10.2: closed without answering still counts -- as an anonymous person */
+  if (!again) window.addEventListener("pagehide", () => { if (!WHO_DONE) { WHO_DONE = true; logUse("open"); } }, {once: true});
   const name = d.querySelector("#who-name"), team = d.querySelector("#who-team");
   name.focus();
   const done = who => {

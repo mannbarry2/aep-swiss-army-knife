@@ -11,7 +11,7 @@ Nothing is logged unless the page is built with a webhook address. With it,
 the page:
 
 - asks each person once for their **name and team**, remembered on that
-  computer; they can **Skip** and show as "Someone (anonymous)", and change it
+  computer; they can **Skip** and show as "An anonymous person" (so does closing the page without answering), and change it
   later from the link at the foot of every page;
 - says at the foot of every page that opening it is recorded, and as whom;
 - posts one card per **opening** (not per page viewed, so the channel stays

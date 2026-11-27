@@ -97,6 +97,7 @@ check("usage log: every page says opening it is recorded", "Opening this page is
 check("usage log: nothing sent without a URL or during the selftest", "if (!USAGE || SELFTEST) return;" in pu)
 check("usage log: one Teams card per opening, sent as JSON the webhook accepts", 'type: "message", attachments: [{contentType: "application/vnd.microsoft.card.adaptive"' in pu and '"Content-Type": "application/json"' in pu and "function pageView() { }" in pu)
 check("usage log: a client's usage_url in config.json is used", ex.output_paths.client_setting("nobody", "usage_url") == "")
+check("usage log: anonymous and unanswered openings are still posted", "An anonymous person" in pu and 'addEventListener("pagehide"' in pu)
 check("lists can filter to the absent descriptions", page.count('label: "Description absent"') == 4, page.count('label: "Description absent"'))
 wbk_aa = dict(wbk, schemas=[dict(wbk["schemas"][0], **{"Adobe Analytics": "Yes"})])
 check("Adobe Analytics flag read from the Schemas tab", ex.build_model(wbk_aa, {}, "x")["schemas"][0]["aa"]
