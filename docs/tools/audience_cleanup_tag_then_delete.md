@@ -15,7 +15,8 @@ python data_dictionary_explorer_and_audience_tools/audience_cleanup_tag_then_del
 ... --unpublish --limit=1 make one tagged CLEAR audience inactive; look at it
 ... --unpublish           make the rest inactive (audiences built on others go first)
 ... --republish           undo: put every unpublished audience back to its previous state
-... --delete --limit=10   delete ten tagged CLEAR audiences that nothing is built on
+... --delete --limit=10   delete ten tagged CLEAR audiences, already unpublished, that nothing is built on
+... --unblock             free parents Adobe will not unpublish: delete the listed children under them, then unpublish them
 ```
 
 The list is an .xlsx with columns `Sandbox`, `Audience name` and `DELETE` (y).
@@ -54,9 +55,14 @@ unpublish or delete, which is why this tool does.
   `output/audience_cleanup_unpublished_<sandbox>.jsonl` before changing it,
   and reads the state back afterwards. If an audience built on another fails,
   the one underneath is left alone.
-- `--delete` also requires nothing to be built on the audience, appends its
+- `--delete` only takes audiences already unpublished, requires nothing to be built on them, appends its
   full definition to `output/audience_cleanup_deleted_<sandbox>.jsonl` (the
   only way back), and confirms with a 404 afterwards.
+- Adobe will not unpublish an audience while **any** audience is built on it,
+  even an inactive one. `--unblock` deletes the listed, tagged, CLEAR,
+  unpublished audiences at the bottom of a family, then unpublishes the one
+  above, in rounds. A family that reaches any audience not on the list is
+  left entirely alone; top parents are unpublished, not deleted.
 - AJO campaigns are not checked (the API gives campaigns no audience id).
 
 ## Output

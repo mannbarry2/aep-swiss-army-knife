@@ -99,5 +99,47 @@ check("if the child fails, its parent is left alone",
 t.assess(items, A, use, J, deps, None, True)
 check("--block-published blocks an otherwise clear audience", it_of["SAFE_ONE"]["verdict"] == "BLOCKED")
 
+# --unblock: delete listed bottoms, unpublish the audience above, never touch a
+# family that reaches an audience outside the listed set.
+store = {}
+
+
+def mk(i, name, state, builds_on=()):
+    store[uid(i)] = {"id": uid(i), "name": name, "lifecycleState": state, "tags": ["tag"],
+                     "expression": {"value": " and ".join(f'inSegment("{uid(b)}")' for b in builds_on)}}
+
+
+mk(101, "P", "published"); mk(102, "C1", "inactive", [101]); mk(103, "C2", "inactive", [101])
+mk(104, "Q", "published"); mk(105, "K_UNLISTED", "inactive", [104])
+mk(106, "R", "published"); mk(107, "M", "published", [106]); mk(108, "G", "inactive", [107])
+mine = [{"aud": dict(store[uid(i)]), "name": store[uid(i)]["name"]} for i in (101, 102, 103, 104, 106, 107, 108)]
+t.read_audiences = lambda api: ([dict(a) for a in store.values()], True)
+acts = []
+
+
+def fake_delete(api, it, tag, backup):
+    acts.append(("del", it["name"]))
+    store.pop(it["aud"]["id"])
+    return "DELETED"
+
+
+def fake_unpub(api, it, tag, rec):
+    acts.append(("unpub", it["name"]))
+    store[it["aud"]["id"]]["lifecycleState"] = "inactive"
+    return "UNPUBLISHED"
+
+
+t.delete_one, t.unpublish_one = fake_delete, fake_unpub
+res = t.unblock(None, mine, "tag", Path("r"), Path("b"))
+dels = [n for k, n in acts if k == "del"]
+unps = [n for k, n in acts if k == "unpub"]
+check("unblock deletes the listed bottoms and unpublishes the audiences above",
+      set(dels) == {"C1", "C2", "G", "M"} and set(unps) == {"P", "M", "R"}, acts)
+check("unblock: a child is deleted before the audience above is unpublished",
+      acts.index(("del", "G")) < acts.index(("unpub", "M")) < acts.index(("del", "M")) < acts.index(("unpub", "R")), acts)
+check("unblock never touches a family with an unlisted audience",
+      "'Q'" not in str(acts) and "K_UNLISTED" not in str(acts) and res[uid(104)].startswith("LEFT"), (acts, res.get(uid(104))))
+check("unblock leaves top parents unpublished, not deleted", "P" not in dels and "R" not in dels, dels)
+
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

@@ -42,10 +42,18 @@ its own run, each saying exactly what it will change first:
                      BEFORE the change.
   --republish        undo: put every audience in that file back to the state
                      it had. Needs no list.
-  --delete --limit=N delete at most N tagged CLEAR audiences with nothing built
-                     on them. Each is re-read first, its full definition saved
+  --delete --limit=N delete at most N tagged CLEAR audiences that are already
+                     unpublished and have nothing built on them. Each is re-read first, its full definition saved
                      to output/audience_cleanup_deleted_<sandbox>.jsonl, and a
                      404 afterwards confirms it is gone.
+  --unblock          Adobe will not unpublish an audience while ANY audience
+                     is built on it, even an inactive one. For each tagged
+                     CLEAR audience still published whose whole family below
+                     it is on the list (tagged, CLEAR): delete the unpublished
+                     audiences at the bottom, then unpublish the one above,
+                     in rounds until nothing changes. A family with any
+                     audience NOT on the list is left entirely alone. Top
+                     parents are unpublished, not deleted.
 
 --limit works with every writer (try one first: --unpublish --limit=1).
 
@@ -62,6 +70,7 @@ Usage (from the repo root):
     ... --unpublish              # unpublish the rest
     ... --republish              # undo the unpublish
     ... --delete --limit=10      # delete ten
+    ... --unblock                # clear the children that hold parents published
 
 Times are UTC. Credentials come from the credential loader (keyring first).
 """
@@ -89,7 +98,7 @@ from toolkit_internals.house_style_excel_writer import Book, stable_name  # noqa
 from data_dictionary_explorer_and_audience_tools import lineage_sources_journeys_and_destinations as lineage  # noqa: E402
 
 SCRIPT_NAME = "audience_cleanup_tag_then_delete"
-SCRIPT_VERSION = "1.1.0"
+SCRIPT_VERSION = "1.2.0"
 SCRIPT_DATE = "2026-11-27"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
@@ -649,6 +658,8 @@ def delete_one(api: Api, it: dict, tag_id: str, backup: Path) -> str:
         return "SKIPPED: tag has been taken off"
     if cur.get("dependents"):
         return "SKIPPED: other audiences are built on it"
+    if (cur.get("lifecycleState") or "") != "inactive":
+        return "SKIPPED: not unpublished yet (--unpublish first)"
     backup.parent.mkdir(parents=True, exist_ok=True)
     with backup.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps({"deleted_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -666,6 +677,68 @@ def delete_one(api: Api, it: dict, tag_id: str, backup: Path) -> str:
         return f"DELETE answered {status}; re-read gave HTTP {e.code}"
     except Exception as e:
         return f"DELETE answered {status}; re-read failed ({type(e).__name__})"
+
+
+def descendants(aid: str, deps: dict) -> set:
+    seen, todo = set(), list(deps.get(aid) or ())
+    while todo:
+        k = todo.pop()
+        if k not in seen and k != aid:
+            seen.add(k)
+            todo += list(deps.get(k) or ())
+    return seen
+
+
+def unblock(api: Api, mine: list[dict], tag_id: str, record: Path, backup: Path, rounds: int = 8) -> dict:
+    """Clear what holds a listed parent published: delete the listed,
+    unpublished audiences at the bottom of its family, then unpublish the
+    audiences above them, round by round. A family that reaches ANY audience
+    not in `mine` (tagged, CLEAR, on the list) is never touched. `mine` is the
+    only set written to."""
+    listed = {it["aud"]["id"]: it for it in mine}
+    out: dict[str, str] = {}
+    for rnd in range(1, rounds + 1):
+        auds, complete = read_audiences(api)
+        if not complete:
+            log.error(f"  round {rnd}: audience list incomplete -- stopping")
+            break
+        state = {a["id"]: a.get("lifecycleState") or "" for a in auds}
+        deps = dependents_map(auds)
+        held = [i for i in listed if state.get(i) not in (None, "inactive") and deps.get(i)]
+        fams = {}
+        for p in held:
+            fam = descendants(p, deps)
+            off = [k for k in fam if k not in listed]
+            if off:
+                out[p] = f"LEFT: {len(off)} audience(s) built on it are not on the list"
+                continue
+            fams[p] = fam
+        doomed = sorted({k for fam in fams.values() for k in fam
+                         if state.get(k) == "inactive" and not deps.get(k)},
+                        key=lambda k: listed[k]["name"])
+        ready = sorted([p for p, fam in fams.items() if all(k in doomed for k in fam)],
+                       key=lambda p: listed[p]["name"])
+        if not doomed:
+            break
+        log.info(f"  ROUND {rnd}: WILL DELETE {len(doomed)} unpublished audience(s) at the bottom of a family, "
+                 f"then UNPUBLISH up to {len(ready)} above them (backups: {backup.name}, {record.name})")
+        gone = set()
+        for n, k in enumerate(doomed, 1):
+            out[k] = r = delete_one(api, listed[k], tag_id, backup)
+            if r == "DELETED":
+                gone.add(k)
+            log.info(f"    del [{n}/{len(doomed)}] {r}: {listed[k]['name']}")
+        moved = 0
+        for p in ready:
+            if not all(k in gone for k in fams[p]):
+                out[p] = "SKIPPED: an audience built on it was not deleted"
+                continue
+            out[p] = r = unpublish_one(api, listed[p], tag_id, record)
+            moved += r == "UNPUBLISHED"
+            log.info(f"    unpub {r}: {listed[p]['name']}")
+        if not gone and not moved:
+            break
+    return out
 
 
 # ----------------------------------------------------------------------------
@@ -722,12 +795,14 @@ def main(argv=None) -> int:
     ap.add_argument("--unpublish", action="store_true", help="WRITES: make tagged CLEAR audiences inactive")
     ap.add_argument("--republish", action="store_true", help="WRITES: undo --unpublish from its record file")
     ap.add_argument("--delete", action="store_true", help="WRITES: delete tagged CLEAR audiences (needs --limit)")
+    ap.add_argument("--unblock", action="store_true",
+                    help="WRITES: delete listed children that hold a listed parent published, then unpublish it")
     ap.add_argument("--limit", type=int, default=0, help="at most this many writes this run")
     ap.add_argument("--block-published", action="store_true", help="also block published audiences")
     ap.add_argument("--out", type=Path, help="folder for the workbook (default: beside the list)")
     a = ap.parse_args(argv)
-    if sum((a.tag, a.unpublish, a.republish, a.delete)) > 1:
-        ap.error("--tag, --unpublish, --republish and --delete are separate runs")
+    if sum((a.tag, a.unpublish, a.republish, a.delete, a.unblock)) > 1:
+        ap.error("--tag, --unpublish, --republish, --delete and --unblock are separate runs")
     if a.delete and a.limit < 1:
         ap.error("--delete needs --limit=N")
     if not a.republish and (not a.list or not a.list.exists()):
@@ -745,7 +820,7 @@ def main(argv=None) -> int:
         log.info(f"  {len(out)} audience(s) handled")
         return 0
 
-    mode = "DELETE" if a.delete else "UNPUBLISH" if a.unpublish else "TAG" if a.tag else "read-only check"
+    mode = "UNBLOCK" if a.unblock else "DELETE" if a.delete else "UNPUBLISH" if a.unpublish else "TAG" if a.tag else "read-only check"
     log.info(f"{SCRIPT_NAME} v{SCRIPT_VERSION} -- {mode} -- sandbox {a.sandbox} -- credential {service}")
     log.info("  about 1,500 reads (audiences, tags, every journey version, destination dataflows): a few minutes")
     items = read_list(a.list, a.sandbox)
@@ -761,7 +836,7 @@ def main(argv=None) -> int:
     problems = ([] if complete else ["audience list incomplete"]) + lineage_errors
     done: dict[str, str] = {}
     clear = [it for it in items if it["verdict"] == "CLEAR"]
-    writing = a.tag or a.unpublish or a.delete
+    writing = a.tag or a.unpublish or a.delete or a.unblock
     if writing and problems:
         log.error("  REFUSING TO WRITE -- could not read everything: " + "; ".join(problems))
         mode += " (refused)"
@@ -775,8 +850,17 @@ def main(argv=None) -> int:
             done[it["aud"]["id"]] = r = tag_one(api, it, tag_id)
             it["tagged"] = it.get("tagged") or r.startswith(("TAGGED", "ALREADY"))
             log.info(f"  [{n}/{len(todo)}] {r}: {it['name']}")
-    elif (a.unpublish or a.delete) and not tag:
+    elif (a.unpublish or a.delete or a.unblock) and not tag:
         log.error(f"  no tag {a.tag_name!r} in the org -- nothing has been tagged, so nothing is changed")
+    elif a.unblock:
+        backup = STATE_DIR / f"audience_cleanup_deleted_{a.sandbox}.jsonl"
+        mine = [it for it in clear if it.get("tagged")]
+        log.info(f"  UNBLOCK: only the {len(mine)} audience(s) on the list, tagged {a.tag_name} and CLEAR are "
+                 f"touched; any family reaching an audience outside them is left alone.")
+        done = unblock(api, mine, tag["id"], record, backup)
+        left = sum(1 for r in done.values() if r.startswith("LEFT"))
+        log.info(f"  deleted {sum(r == 'DELETED' for r in done.values())}, unpublished "
+                 f"{sum(r == 'UNPUBLISHED' for r in done.values())}, left alone (family not all on the list) {left}")
     elif a.unpublish:
         todo = [it for it in clear if it.get("tagged") and (it["aud"].get("lifecycleState") or "") != "inactive"]
         log.info(f"  WILL UNPUBLISH (make inactive) up to {a.limit or len(todo)} of {len(todo)} audience(s), "
@@ -784,9 +868,11 @@ def main(argv=None) -> int:
                  f"--republish puts them back.")
         done = unpublish_in_order(api, todo, tag["id"], record, a.limit)
     elif a.delete:
-        todo = [it for it in clear if it.get("tagged") and not it["kids"]][: a.limit]
+        todo = [it for it in clear if it.get("tagged") and not it["kids"]
+                and (it["aud"].get("lifecycleState") or "") == "inactive"][: a.limit]
         backup = STATE_DIR / f"audience_cleanup_deleted_{a.sandbox}.jsonl"
-        log.info(f"  WILL DELETE {len(todo)} audience(s) (tagged {a.tag_name}, CLEAR, nothing built on them); "
+        log.info(f"  WILL DELETE {len(todo)} audience(s) (tagged {a.tag_name}, CLEAR, unpublished, nothing "
+                 f"built on them); "
                  f"definitions backed up to {backup}:")
         for it in todo:
             log.info(f"    {it['aud']['id']}  {it['name']}")
