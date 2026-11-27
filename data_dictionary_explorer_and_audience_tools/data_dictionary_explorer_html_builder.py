@@ -29,6 +29,12 @@ Usage:
     which use cases it holds up, measurement, impact), turns back vague answers,
     and builds one orderly email: the data point with sample values, the answers,
     a triage block and the SQL to paste into Query Service.
+    add --usage-url=<https url> (or set DD_USAGE_URL) to log who uses the page:
+    it asks each person once for their name and team (remembered on that
+    computer; they can skip), says on every page that use is recorded, and
+    POSTs one small JSON row per page viewed to that URL -- e.g. a Power
+    Automate flow that adds it to a SharePoint list
+    (docs/tools/data_dictionary_explorer_usage_log.md). No URL, no prompt, no log.
 The newest "Data Dictionary - <sandbox> - *.xlsx" in any client's data_dictionary
 folder is used (toolkit_internals/output_paths.py); --client= picks one when two
 clients have the sandbox. In a client folder the page goes to
@@ -52,7 +58,7 @@ from data_dictionary_explorer_and_audience_tools import dictionary_colours as co
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.9.1"
+SCRIPT_VERSION = "0.10.0"
 SCRIPT_DATE = "2026-11-27"
 SCRIPT_AUTHOR = "Barry Mann"
 # The line at the foot of every page (v0.9.0): the product it belongs to. A
@@ -436,12 +442,20 @@ def main():
     if bad_cc:
         sys.exit(f"--report-cc: not an email address: {', '.join(bad_cc)}")
 
+    # v0.10.0: usage log. The receiving URL (a Power Automate trigger carries a
+    # signature) comes from the command line or environment, never the code.
+    usage_url = (opt("usage-url") or os.environ.get("DD_USAGE_URL") or "").strip()
+    if usage_url and not re.match(r"https://[^\s\"'<>]+$", usage_url):
+        sys.exit("--usage-url must be one https:// address.")
+
     print(f"{SCRIPT_NAME} v{SCRIPT_VERSION} ({SCRIPT_DATE})  by {SCRIPT_AUTHOR}")
     print(f"workbook {wb_path.name}  |  PQL {pql_path.name if pql_path and pql_path.exists() else '(none)'}")
     credit = output_paths.client_credit(output_paths.client_for_path(wb_path))
     model = build_model(read_workbook(wb_path), read_pql(pql_path), wb_path.name, opt("label", ""), credit)
     model.setdefault("meta", {})["reportTo"] = report_to
     model["meta"]["reportCc"] = report_cc if report_to else []
+    model["meta"]["usageUrl"] = usage_url
+    print(f"usage log: {'on -- asks for a name, sends a row per page viewed' if usage_url else 'off (no --usage-url / DD_USAGE_URL)'}")
     print(f"report a problem: {'emails ' + report_to + (' (cc ' + ', '.join(report_cc) + ')' if report_cc else '') if report_to else 'off (no --report-to / DD_REPORT_TO)'}")
     page = render_html(model)
     if not opt("out"):      # only once the new page is built: never leave the folder empty
@@ -534,6 +548,9 @@ h1{font-size:26px;margin:4px 0 6px;line-height:1.25} h2{font-size:18px;margin:30
 .validvals{width:auto;min-width:320px;max-width:680px;margin:8px 0 4px} .validvals th{cursor:default} .validvals td.code{font-family:var(--mono);white-space:nowrap}
 .big{font-size:28px;font-weight:700;line-height:1} .big small{font-size:14px;font-weight:400;color:var(--muted)}
 .copyrow{display:flex;gap:8px;align-items:flex-start} .copyrow+.copyrow,.sqlnot{margin-top:8px}
+.who-back{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
+.who{max-width:460px;width:100%} .who label{display:block;margin:10px 0 0;font-size:14px} .who input{display:block;width:100%;margin-top:4px;font:inherit;font-size:15px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);box-sizing:border-box}
+.who .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px} .who .err{color:#C00000;font-size:13px;min-height:1em;margin-top:6px}
 .report{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px} .report button.go{border-color:#C55A11;color:#C55A11;font-weight:600} .report button.go:hover{background:#C55A11;color:#fff}
 .reportform{margin-top:14px;border:1px solid #C55A11;border-radius:8px;padding:6px 14px 12px;max-width:900px} .reportform>summary{color:#C55A11;font-weight:700}
 .reportform .rq{margin-top:12px} .reportform .rq .sub{display:block;font-size:13px} .reportform input[type=text],.reportform input[type=date]{font:inherit;font-size:14px;margin-top:4px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)} .reportform input[type=text]{width:100%} .rchoice{display:flex;gap:18px;margin:4px 0} .rchoice label{cursor:pointer} .reportform .err{display:block;color:#C00000;font-size:13px;font-weight:600;min-height:0} .reportform .rq.bad textarea,.reportform .rq.bad input[type=text]{border-color:#C00000;outline:1px solid #C00000}
@@ -1707,7 +1724,7 @@ function route() {
   else if (kind === "search") html = pageSearch(key);
   else if (kind === "help") html = pageHelp();
   else html = miss("page");
-  app.innerHTML = html + `<div class="foot">Data Dictionary Explorer · ${h(M.label)} · from ${h(M.workbook)} · ${h(M.generated || "")} · ${h(M.credit || "")}</div>`;
+  app.innerHTML = html + `<div class="foot">Data Dictionary Explorer · ${h(M.label)} · from ${h(M.workbook)} · ${h(M.generated || "")} · ${h(M.credit || "")}${whoFoot()}</div>`;
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#/" + nav));
   const big = document.getElementById("bigsearch");
   if (big) mountSearch(big, true);
@@ -1718,6 +1735,7 @@ function route() {
   // which sandbox; the start page is just the sandbox and the tool's name.
   const h1 = app.querySelector("h1");
   document.title = kind && h1 ? `${h1.textContent.trim()} – ${M.label}` : `${M.label} – Data Dictionary Explorer`;
+  pageView();
 }
 /* light / dark / follow the computer; ?theme=light also works */
 const THEMES = ["auto", "light", "dark"];
@@ -1754,6 +1772,76 @@ const READ_AT = M.generated ? M.generated.split("|")[0].replace("Generated", "")
 document.getElementById("brand-sub").textContent = `${M.label} · data read ${READ_AT}`;
 const verEl = document.getElementById("ver");
 if (M.version) { verEl.textContent = "v" + M.version; verEl.title = `Data Dictionary v${M.version}, run ${READ_AT}`; } else verEl.remove();
+/* v0.10.0: usage log. Only when the page was built with a usage URL: it asks once
+   who you are (remembered on this computer; Skip stays anonymous), says on every page
+   that use is recorded, and sends one small row per page viewed. No URL, nothing sent. */
+const USAGE = M.usageUrl || "";
+const WHO_KEY = "dd-who";
+const SELFTEST = new URLSearchParams(location.search).has("selftest");
+let WHO = null, WHO_DONE = !USAGE || SELFTEST, LAST_VIEW = "";
+try { WHO = JSON.parse(localStorage.getItem(WHO_KEY) || "null"); } catch (e) { WHO = null; }
+if (WHO) WHO_DONE = true;
+const SESSION = Math.random().toString(36).slice(2, 10);
+function logUse(event, extra) {
+  if (!USAGE || SELFTEST) return;
+  const row = Object.assign({when: new Date().toISOString(), name: (WHO && WHO.name) || "", team: (WHO && WHO.team) || "",
+    anonymous: !(WHO && WHO.name), event, explorer: M.label, explorerVersion: M.explorer, workbook: M.workbook,
+    session: SESSION}, extra || {});
+  try { fetch(USAGE, {method: "POST", mode: "no-cors", keepalive: true, headers: {"Content-Type": "text/plain"},
+    body: JSON.stringify(row)}).catch(() => { }); } catch (e) { }
+}
+function pageView() {
+  if (!USAGE || !WHO_DONE) return;
+  const parts = location.hash.replace(/^#\/?/, "").split("/");
+  const page = parts[0] || "home", item = decodeURIComponent(parts.slice(1).join("/"));
+  if (page + "|" + item === LAST_VIEW) return;      // a redraw of the same page is not a new view
+  LAST_VIEW = page + "|" + item;
+  const h1 = app.querySelector("h1");
+  logUse(page === "search" ? "search" : "view", {page, item, title: h1 ? h1.textContent.trim() : ""});
+}
+function whoFoot() {
+  if (!USAGE) return "";
+  const who = WHO && WHO.name ? `as <b>${h(WHO.name)}</b>` : "anonymously";
+  return `<br>Use of this page is recorded (${who}, and the pages viewed) to improve the Explorer – <a href="#" data-who="1">change</a>`;
+}
+function askWho(again) {
+  if (document.querySelector(".who-back")) return;
+  const d = document.createElement("div");
+  d.className = "who-back";
+  d.innerHTML = `<div class="panel who" role="dialog" aria-modal="true" aria-labelledby="who-t">
+    <h2 id="who-t" style="margin-top:0">Who's using the Explorer?</h2>
+    <p class="sub">So we can see who uses it and what to improve, this page records your name and team and the pages you look at. You're asked once on this computer.</p>
+    <label>Your name<input id="who-name" autocomplete="name" value="${h((WHO && WHO.name) || "")}"></label>
+    <label>Your team<input id="who-team" value="${h((WHO && WHO.team) || "")}"></label>
+    <div class="err" id="who-err"></div>
+    <div class="btns"><button class="go" id="who-ok">Save</button><button id="who-skip">Skip – stay anonymous</button></div></div>`;
+  document.body.appendChild(d);
+  const name = d.querySelector("#who-name"), team = d.querySelector("#who-team");
+  name.focus();
+  const done = who => {
+    WHO = who;
+    try { localStorage.setItem(WHO_KEY, JSON.stringify(who)); } catch (e) { }
+    d.remove();
+    const first = !WHO_DONE;
+    WHO_DONE = true;
+    logUse(first ? "open" : "identity changed");
+    LAST_VIEW = "";
+    route();
+  };
+  d.querySelector("#who-ok").onclick = () => {
+    const n = name.value.trim().replace(/\s+/g, " ");
+    if (n.length < 2) { d.querySelector("#who-err").textContent = "Type your name, or choose Skip."; name.focus(); return; }
+    done({name: n.slice(0, 80), team: team.value.trim().replace(/\s+/g, " ").slice(0, 80)});
+  };
+  d.querySelector("#who-skip").onclick = () => done({name: "", team: "", skipped: true});
+  d.addEventListener("keydown", ev => { if (ev.key === "Enter") d.querySelector("#who-ok").click(); });
+}
+document.addEventListener("click", ev => {
+  const a = ev.target.closest("[data-who]");
+  if (!a) return;
+  ev.preventDefault();
+  askWho(true);
+});
 window.addEventListener("hashchange", route);
 document.addEventListener("click", ev => {
   const a = ev.target.closest('a[href^="#f-"],a[href^="#s-"],a[href^="#a-"],a[href^="#d-"],a[href^="#j-"],a[href^="#x-"]');
@@ -1762,7 +1850,9 @@ document.addEventListener("click", ev => {
   const t = document.getElementById(a.getAttribute("href").slice(1));
   if (t) t.scrollIntoView({behavior: "smooth", block: "start"});
 });
+if (USAGE && WHO_DONE && !SELFTEST) logUse("open");
 route();
+if (!WHO_DONE) askWho(false);
 /* ?selftest renders every page once and lists any that fail (used by the build check) */
 if (new URLSearchParams(location.search).has("selftest")) {
   const pages = ["#/", "#/fields", "#/schemas", "#/datasets", "#/audiences", "#/audiences/RED", "#/audiences/unused",
