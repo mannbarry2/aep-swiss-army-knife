@@ -68,7 +68,25 @@ named = ex.build_model(dict(wbk, meta=dict(wbk["meta"], title="Data Dictionary v
                        "Data Dictionary - Acme UK Prod - 2026-11-24.xlsx")
 check("label: the file name's full sandbox title beats Adobe's bare 'Prod'", named["meta"]["label"] == "Acme UK Prod",
       named["meta"]["label"])
-check("author is Barry, not a library", 'content="Barry Mann (barrymann.com)"' in page)
+check("author is Barry, not a library", 'content="Barry Mann"' in page)
+# v0.9.0: in use, not a prototype; no personal site; the product's credit at the foot.
+check("no prototype label anywhere", "prototype" not in page.lower(), [l for l in page.split("\n") if "rototype" in l][:2])
+check("no personal site or repository", "barrymann" not in page.lower() and "github" not in page.lower())
+check("credit: the fallback line when the client has none", m["meta"]["credit"] == "Part of the Data Literacy product.")
+cm = ex.build_model(wbk, {}, "wb.xlsx", credit="Part of the Data Literacy product from the Team.")
+check("credit: a client's own line is used", cm["meta"]["credit"].endswith("from the Team."), cm["meta"]["credit"])
+check("credit drawn at the foot of every page", "${h(M.credit" in page)
+# v0.9.0: note and valid values come from the Field Index, else the schema tab.
+VAL = "Valid values (code = label)"
+wn = dict(wbk, fields=[dict(wbk["fields"][0], **{"Description": "**States**\n- Active\n- Stopped", "Note": "xxxx"})],
+          tabs={"Acme LCM": {FIELD: {VAL: "ACTIVE = Active; STOPPED = Stopped"}}})
+fm = ex.build_model(wn, {}, "wb.xlsx")["fields"][0]
+check("note read from the Field Index", fm["note"] == "xxxx", fm["note"])
+check("valid values read from the schema tab when the index has none", fm["vals"].startswith("ACTIVE = Active"), fm["vals"])
+check("description keeps its line breaks", "\n- Active" in fm["desc"], fm["desc"])
+check("page says when a description is absent", "Description absent" in page)
+check("page draws valid values and notes", "function" in page and "valuesBlock" in page and "<h3 style=\"margin-top:0\">Note</h3>" in page)
+check("lists can filter to the absent descriptions", page.count('label: "Description absent"') == 4, page.count('label: "Description absent"'))
 wbk_aa = dict(wbk, schemas=[dict(wbk["schemas"][0], **{"Adobe Analytics": "Yes"})])
 check("Adobe Analytics flag read from the Schemas tab", ex.build_model(wbk_aa, {}, "x")["schemas"][0]["aa"]
       and not m["schemas"][0]["aa"])

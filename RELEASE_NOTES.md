@@ -1,11 +1,11 @@
 # Data Dictionary release notes
 
-**Last update:** November 24, 2026 · **Latest version:** v3.4.31 · **Script:** [`data_dictionary_v3.py`](data_dictionary_v3.py)
+**Last update:** November 27, 2026 · **Latest version:** v3.5.0 · **Script:** [`data_dictionary_v3.py`](data_dictionary_v3.py)
 
 > [!TIP]
-> Every workbook the Data Dictionary writes carries its version, the commit
-> that produced it and a link back to this page, so a dictionary found months
-> later can be traced to exactly what the code did at the time. The notes
+> Every workbook the Data Dictionary writes carries its version and the commit
+> that produced it, so a dictionary found months later can be traced to
+> exactly what the code did at the time. The notes
 > come in two editions: this Markdown file, and a colour HTML edition,
 > `RELEASE_NOTES.html`, built from it by
 > [`data_dictionary_explorer_and_audience_tools/release_notes_html_builder.py`](data_dictionary_explorer_and_audience_tools/release_notes_html_builder.py). How to run the tool: the
@@ -15,6 +15,7 @@
 
 | Release date | Version | Highlights |
 | --- | --- | --- |
+| [November 27, 2026](#november-27-2026) | v3.5.0 | Descriptions in full, field notes and valid values; "description absent" called out; the Explorer is no longer a prototype |
 | [November 24, 2026](#november-24-2026) | v3.4.30 – v3.4.31 | SQL to check a field runs, one table at a time; no false 0% on weekly lookups; report a data problem by email from the Explorer; one dictionary in the folder |
 | [November 23, 2026](#november-23-2026) | v3.4.29 | Fields with a fixed list of allowed values flagged; record data shown without dates; the Explorer finds values |
 | [November 13, 2026](#november-13-2026) | v3.4.28 | Every audience's size, created and last-modified dates; one folder per sandbox, every file named for its client and sandbox |
@@ -33,6 +34,20 @@
 | [August 14, 2026](#august-14-2026) | v3.4.0 – v3.4.1 | Complete Profile coverage; credential name gone from the workbook |
 | [August 13, 2026](#august-13-2026) | v3.3.0 | Audiences tab; provenance line; How to Use tab |
 | [Earlier releases](#earlier-releases) | v3.0.0 – v3.2.0 | The baseline; Profile coverage; SQL table names |
+
+---
+
+## November 27, 2026
+
+**Release date: November 27, 2026** · v3.5.0 · Explorer v0.9.0
+
+For the data-fill exercise (data democracy): what people write about the data now shows up in full.
+
+- **Descriptions in full:** a field's description keeps its paragraphs and bullet lists. Before, it was squashed onto one line.
+- **Field notes:** the note written beside a field's description in the schema editor is a new **Note** column on every schema tab and the Field Index, and a Note panel on the field's page in the Explorer.
+- **Valid values:** a field's set of valid values is a new **Valid values (code = label)** column, for example `ACTIVE = Active; STOPPED = Stopped`. The Explorer shows it as a table of codes and their meanings. Fields that only accept these values are still flagged as a fixed list.
+- **Description absent:** in the Explorer, a field, schema, dataset or audience with no description says so. Each list has a **Description absent** filter, and the Fields page counts how many fields have a description.
+- **No longer a prototype (Explorer v0.9.0):** the PROTOTYPE label is gone. The foot of the workbook and of every Explorer page names the product it belongs to instead of a personal website or code repository.
 
 ---
 

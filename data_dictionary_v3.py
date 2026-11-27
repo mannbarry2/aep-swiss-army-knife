@@ -304,6 +304,16 @@ v3.3 -- Readability and provenance:
   * A How to Use tab, filters + frozen headers everywhere, and the credential
     name dropped from the FILENAME in favour of the sandbox.
 
+v3.5.0 -- Descriptions, notes and valid values, for the data-fill exercise.
+A field's description now keeps its paragraphs and bullet lists instead of being
+squashed onto one line. Two new columns on every schema tab and the Field Index:
+Note (meta:note, the second text box beside a description in the schema editor)
+and Valid values (code = label) -- the field's value set from meta:enum (Adobe's
+suggested values, with labels) and enum (enforced), minus any code in
+meta:excludeMetaEnum. The workbook's foot no longer links to a personal website,
+LinkedIn or code repository: it names the product it belongs to (a client's
+'credit' line in config.json, else "Part of the Data Literacy product.").
+
 v3.4 -- The credential name is gone from the workbook itself. The titles inside
 the file used to fall back to the credential's service name, so a workbook read
 with a key stored as "<name>" was headed "Data Dictionary - <Name>" -- the name
@@ -410,17 +420,13 @@ from data_dictionary_explorer_and_audience_tools import system_times
 # Constants
 # ----------------------------------------------------------------------------
 SCRIPT_NAME    = "data_dictionary_v3"
-SCRIPT_VERSION = "3.4.31"
-SCRIPT_DATE    = "2026-11-24"
-SCRIPT_AUTHOR  = "Barry Mann (barrymann.com)"
-AUTHOR_SITE     = "https://barrymann.com"
-AUTHOR_LINKEDIN = "https://www.linkedin.com/in/barrymann/"
-
-# Where the version history lives. Surfaced in the workbook (provenance line +
-# How to Use tab) so whoever opens a dictionary months from now can find out
-# what the version that produced it actually did.
-RELEASE_NOTES_URL = ("https://github.com/mannbarry2/aep-swiss-army-knife"
-                     "/blob/main/RELEASE_NOTES.md")
+SCRIPT_VERSION = "3.5.0"
+SCRIPT_DATE    = "2026-11-27"
+SCRIPT_AUTHOR  = "Barry Mann"
+# The credit at the foot of the workbook (v3.5.0): the product it belongs to,
+# not a person's website. A client's own line comes from its 'credit' in
+# config.json (toolkit_internals/output_paths.py); this is the fallback.
+CREDIT = "Part of the Data Literacy product."
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 # The dictionary (and its sidecars / archive) gets its own folder: output/ is
@@ -433,12 +439,13 @@ ARCHIVE_DIR = OUTPUT_DIR / "archive"  # every older workbook and sidecar
 def _use_client_folders(org_id: str) -> None:
     """Point the output at this org's client folder (v3.4.26) when config.json
     lists the client (toolkit_internals/output_paths.py); else the flat layout."""
-    global OUTPUT_DIR, PQL_DIR, ARCHIVE_DIR
+    global OUTPUT_DIR, PQL_DIR, ARCHIVE_DIR, CREDIT
     from toolkit_internals import output_paths
     OUTPUT_DIR = output_paths.folder(org_id, "data_dictionary")
     PQL_DIR = output_paths.folder(org_id, "pql")
     ARCHIVE_DIR = output_paths.folder(org_id, "archive")
     client = output_paths.client_for(org_id)
+    CREDIT = output_paths.client_credit(client) or CREDIT
     if client:
         logger.info(f"Output for client '{client}': {OUTPUT_DIR.parent}")
 
@@ -1183,6 +1190,19 @@ def _plain_text(v) -> str:
     return "" if s.lower() in PLACEHOLDER_TEXTS else s
 
 
+def _multiline_text(v) -> str:
+    """A field's description or note with its line breaks kept (v3.5.0): the
+    data-fill descriptions are long and written in paragraphs and bullet
+    lists, which one squashed line makes unreadable. Trailing spaces go, runs
+    of blank lines become one, placeholders read as blank."""
+    s = _localized(v) if v is not None else ""
+    if not s:
+        return ""
+    lines = [ln.rstrip() for ln in str(s).replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    s = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return "" if " ".join(s.split()).lower() in PLACEHOLDER_TEXTS else s
+
+
 def flatten_fields(node, prefix="", depth=0, tprefix=""):
     """Walk a resolved xed-full 'properties' tree to leaf dot-notation paths.
     Returns [(path, data_type, title, friendly_path, description, required_bool),
@@ -1205,7 +1225,7 @@ def flatten_fields(node, prefix="", depth=0, tprefix=""):
         path = f"{prefix}.{key}" if prefix else key
         req = key in required
         title = _plain_text(sub.get("title"))
-        desc = _plain_text(sub.get("description"))
+        desc = _multiline_text(sub.get("description"))
         fpath = f"{tprefix} > {title or key}" if tprefix else (title or key)
         t = sub.get("type")
         if t == "object" and isinstance(sub.get("properties"), dict):
@@ -1259,6 +1279,59 @@ def enum_fields(node, prefix="", depth=0):
                 out[path + "[]"] = text(items["enum"])
         elif isinstance(sub.get("enum"), list) and sub["enum"]:
             out[path] = text(sub["enum"])
+    return out
+
+
+NOTE_COLUMN = "Note"
+VALUES_COLUMN = "Valid values (code = label)"
+
+
+def _value_list(node) -> str:
+    """'CODE = Label; ...' from a field's value set: meta:enum (codes and their
+    labels, Adobe's 'suggested values') and/or enum (enforced codes). Codes in
+    meta:excludeMetaEnum are left out; a label the same as its code is not
+    repeated."""
+    labels = node.get("meta:enum") if isinstance(node.get("meta:enum"), dict) else {}
+    codes = [str(c) for c in labels]
+    if isinstance(node.get("enum"), list):
+        codes += [str(c) for c in node["enum"] if str(c) not in codes]
+    skip = {str(c) for c in (node.get("meta:excludeMetaEnum") or {})}
+    out = []
+    for c in codes:
+        if c in skip:
+            continue
+        lab = _plain_text(labels.get(c)) if c in labels else ""
+        out.append(c if not lab or lab == c else f"{c} = {lab}")
+    return "; ".join(out)
+
+
+def field_extras(node, prefix="", depth=0):
+    """{dot path: {"note": text, "values": text}} for fields that carry a note
+    (meta:note, the second text box beside a description in the schema
+    editor) or a set of valid values (meta:enum / enum) -- v3.5.0. Paths match
+    flatten_fields (array-of-object levels carry '[]')."""
+    out = {}
+    if depth > 18 or not isinstance(node.get("properties"), dict):
+        return out
+    for key, sub in node["properties"].items():
+        if not isinstance(sub, dict):
+            continue
+        path = f"{prefix}.{key}" if prefix else key
+        t = sub.get("type")
+        if t == "object" and isinstance(sub.get("properties"), dict):
+            out.update(field_extras(sub, path, depth + 1))
+            continue
+        if t == "array":
+            items = sub.get("items") or {}
+            if isinstance(items, dict) and isinstance(items.get("properties"), dict):
+                out.update(field_extras(items, path + "[]", depth + 1))
+                continue
+            path, vals = path + "[]", _value_list(items) if isinstance(items, dict) else ""
+        else:
+            vals = _value_list(sub)
+        note = _multiline_text(sub.get("meta:note"))
+        if note or vals:
+            out[path] = {"note": note, "values": vals}
     return out
 
 
@@ -2333,6 +2406,7 @@ def collect_sandbox(token, conf, sb):
             full = {}
         fields = flatten_fields(full)
         enums = enum_fields(full)
+        extras = field_extras(full)
 
         field_rows = []
         n_identities = n_rels = n_labels = 0
@@ -2368,7 +2442,7 @@ def collect_sandbox(token, conf, sb):
                 n_labels += 1
             # Same rule for the description: the schema's own text first, an
             # alternateDisplayInfo description only where the field has none.
-            desc = desc or (_plain_text(lab["description"]) if lab else "")
+            desc = desc or (_multiline_text(lab["description"]) if lab else "")
             field_rows.append((path, dtype, friendly, fpath, desc,
                                "Yes" if req else "", id_disp, rel_disp))
 
@@ -2397,6 +2471,7 @@ def collect_sandbox(token, conf, sb):
             "id": sid,
             "fields": field_rows,
             "enums": enums,
+            "extras": extras,
             "n_fields": len(field_rows),
             "n_identities": n_identities,
             "n_relationships": n_rels,
@@ -2508,7 +2583,8 @@ SCHEMA_CSV_COLUMNS = ["Sandbox", "Schema", "Description", "Class", "Kind",
 # tab's title block, so it isn't repeated on every row).
 SCHEMA_FIELD_COLUMNS = ["Field (dot notation)", "Data Type", "Friendly Name",
                         "Friendly Path", "Description", "Required", "Identity",
-                        "Relationship -> target", ENUM_COLUMN]
+                        "Relationship -> target", ENUM_COLUMN, NOTE_COLUMN,
+                        VALUES_COLUMN]
 # Enum warnings in dark orange: a value not on the list is rejected at ingestion.
 ENUM_COLOUR = "C55A11"
 _HEADER_BG = colours.HEADER
@@ -2536,7 +2612,7 @@ TECH_COLUMNS = {"Schema $id", "Dataset ID", "Dataset id", "Audience id",
                 "Schedule cron", "Builds on (audience ids)", "Used by (audience ids)",
                 "Audience ids", "Journey id", "Flow id"}
 # Prose columns: wrapped at their width, and the row grows to fit.
-WRAP_COLUMNS = {"Description", "Why", "Why this score"}
+WRAP_COLUMNS = {"Description", "Why", "Why this score", NOTE_COLUMN, VALUES_COLUMN}
 # Colour scales, the deeper the more: header -> [(value, colour), ...].
 SCALE_COLUMNS = {
     "Coverage %": colours.COVERAGE_SCALE,
@@ -2912,7 +2988,8 @@ def _coverage_status(k):
 CONFIDENTIAL = "STRICTLY CONFIDENTIAL"
 FIELD_INDEX_COLUMNS = ["Field (dot notation)", "Data Type", "Friendly Name",
                        "Friendly Path", "Description", "Identity", "Schema",
-                       "SQL table names", "Tab", ENUM_COLUMN, "Coverage %",
+                       "SQL table names", "Tab", ENUM_COLUMN, NOTE_COLUMN,
+                       VALUES_COLUMN, "Coverage %",
                        TOP_VALUES_COLUMN]
 
 
@@ -3574,7 +3651,6 @@ def provenance_line(prov: dict) -> str:
         bits.append(f"commit {prov['commit']}")
     bits.append(f"script last changed {prov['changed']}"
                 + ("" if prov["source"] == "git" else " (file timestamp)"))
-    bits.append(f"release notes: {RELEASE_NOTES_URL}")
     line = "  |  ".join(bits)
     if prov["dirty"]:
         line += ("  |  WARNING: the script had UNCOMMITTED changes when this ran "
@@ -4037,16 +4113,9 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
                 italic=True, color="666666")
         r += 1
 
-    # Author / provenance footer, so the file can be traced back to a person as
-    # well as to a script.
+    # The product this belongs to (v3.5.0: no personal site or repository).
     r += 1
-    ws.cell(r, 1, f"Produced by {SCRIPT_AUTHOR}").font = Font(bold=True,
-                                                              color="666666")
-    for link in (AUTHOR_SITE, AUTHOR_LINKEDIN):
-        r += 1
-        c = ws.cell(r, 1, link)
-        c.font = Font(color="0563C1", underline="single")
-        c.hyperlink = link
+    ws.cell(r, 1, CREDIT).font = Font(bold=True, color="666666")
 
     # ---- How to Use: for the reader who has never seen this before ----------
     # Second tab deliberately, so it sits next to the Summary rather than being
@@ -4313,19 +4382,8 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
         rr += 1
     autofit(hu, [34, 18, 86])
     hu._dd_table = None          # prose, not a table -- no filter dropdowns
-    hu.cell(rr + 1, 1, f"Generated by {SCRIPT_NAME}.py  -  {SCRIPT_AUTHOR}")
+    hu.cell(rr + 1, 1, f"Data Dictionary v{SCRIPT_VERSION} ({SCRIPT_DATE}). {CREDIT}")
     hu.cell(rr + 1, 1).font = Font(italic=True, color="666666")
-    hu.cell(rr + 2, 1, AUTHOR_SITE).font = Font(color="0563C1", underline="single")
-    hu.cell(rr + 2, 1).hyperlink = AUTHOR_SITE
-    hu.cell(rr + 3, 1, AUTHOR_LINKEDIN).font = Font(color="0563C1",
-                                                    underline="single")
-    hu.cell(rr + 3, 1).hyperlink = AUTHOR_LINKEDIN
-    # What changed in this version, and every version before it.
-    hu.cell(rr + 5, 1, f"What's new in v{SCRIPT_VERSION} -- release notes:").font = (
-        Font(bold=True))
-    hu.cell(rr + 6, 1, RELEASE_NOTES_URL).font = Font(color="0563C1",
-                                                      underline="single")
-    hu.cell(rr + 6, 1).hyperlink = RELEASE_NOTES_URL
 
     # ---- Master Field Index (every field across all schemas, for lookup) ----
     fi = wb.create_sheet("Field Index")
@@ -4351,15 +4409,17 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
         snap = snap_table.get(res.get("name"))
         for (fpath, dtype, friendly, fpath_t, desc, req, ident, rel) in k["fields"]:
             info = dd.get(fpath, {})
+            ex = (k.get("extras") or {}).get(fpath) or {}
             index_rows.append((fpath, dtype, friendly, fpath_t, desc, ident,
                                k["title"], tnames, name,
-                               (k.get("enums") or {}).get(fpath), info.get("coverage"),
+                               (k.get("enums") or {}).get(fpath), ex.get("note"),
+                               ex.get("values"), info.get("coverage"),
                                info.get("top"), hist.get(fpath),
                                _sql_check(k, fpath, dtype, snap)))
     index_rows.sort(key=lambda x: (x[0].lower(), x[6].lower()))
     ridx = hr + 1
     for (fpath, dtype, friendly, fpath_t, desc, ident, sch, tnames, tab, enum,
-         cov, top, h, sql) in index_rows:
+         note, vals, cov, top, h, sql) in index_rows:
         fi.cell(ridx, 1, fpath)
         fi.cell(ridx, 2, dtype)
         fi.cell(ridx, 3, friendly)
@@ -4371,21 +4431,23 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
         fi.cell(ridx, 9, tab)
         if enum:
             fi.cell(ridx, 10, enum).font = Font(color=ENUM_COLOUR)
+        fi.cell(ridx, 11, note)
+        fi.cell(ridx, 12, vals)
         if cov is not None:
-            cc = fi.cell(ridx, 11, cov)
+            cc = fi.cell(ridx, 13, cov)
             cc.alignment = center
             cc.number_format = '0"%"'
-        fi.cell(ridx, 12, top)
-        put_history(fi, ridx, 13, h)
+        fi.cell(ridx, 14, top)
+        put_history(fi, ridx, 15, h)
         fi.cell(ridx, len(fi_cols), sql).font = sql_font
         ridx += 1
-    autofit(fi, [52, 18, 28, 40, 50, 20, 38, 34, 24, 34, 11, 60]
+    autofit(fi, [52, 18, 28, 40, 50, 20, 38, 34, 24, 34, 40, 40, 11, 60]
             + (hist_widths if any_hist else []) + [sql_width])
     # What each run of columns is for, on the row above the header.
-    _band(fi, hr - 1, 1, 10, BAND_FIELD)
-    _band(fi, hr - 1, 11, 12, BAND_DATA)
+    _band(fi, hr - 1, 1, 12, BAND_FIELD)
+    _band(fi, hr - 1, 13, 14, BAND_DATA)
     if any_hist:
-        _band(fi, hr - 1, 13, 12 + len(hist_cols), BAND_HISTORY)
+        _band(fi, hr - 1, 15, 14 + len(hist_cols), BAND_HISTORY)
     _band(fi, hr - 1, len(fi_cols), len(fi_cols), BAND_SQL)
 
     # ---- Field History (BETA): the heartbeat as numbers, month by month -----
@@ -4798,23 +4860,26 @@ def write_xlsx(results, client: str, datestr: str, snapshots=None, overlaps=None
             enum = (k.get("enums") or {}).get(fpath)
             if enum:
                 sheet.cell(ridx, 9, enum).font = Font(color=ENUM_COLOUR)
+            ex = (k.get("extras") or {}).get(fpath) or {}
+            sheet.cell(ridx, 10, ex.get("note"))
+            sheet.cell(ridx, 11, ex.get("values"))
             if dd:
                 info = dd.get(fpath, {})
-                cov = sheet.cell(ridx, 10, info.get("coverage"))
+                cov = sheet.cell(ridx, 12, info.get("coverage"))
                 cov.alignment = center
                 cov.number_format = '0"%"'
-                sheet.cell(ridx, 11, info.get("top"))
+                sheet.cell(ridx, 13, info.get("top"))
             if hist:
                 put_history(sheet, ridx, hist_at, hist.get(fpath))
             sheet.cell(ridx, len(cols),
                        _sql_check(k, fpath, dtype, snap)).font = sql_font
             ridx += 1
-        autofit(sheet, [50, 20, 28, 40, 50, 9, 22, 42, 34]
+        autofit(sheet, [50, 20, 28, 40, 50, 9, 22, 42, 34, 40, 40]
                 + ([11, 70] if dd else [])
                 + (hist_widths if hist else []) + [sql_width])
         # Bands over the right-hand groups; row 6 starts with the table names.
         if dd:
-            _band(sheet, hr - 1, 10, 11, BAND_DATA)
+            _band(sheet, hr - 1, 12, 13, BAND_DATA)
         if hist:
             _band(sheet, hr - 1, hist_at, hist_at + len(hist_cols) - 1, BAND_HISTORY)
         _band(sheet, hr - 1, len(cols), len(cols), BAND_SQL)

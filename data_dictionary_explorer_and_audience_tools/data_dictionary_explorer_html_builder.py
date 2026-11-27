@@ -2,7 +2,7 @@
 """
 data_dictionary_explorer_and_audience_tools/data_dictionary_explorer_html_builder.py  (AEP Swiss Army Knife)
 ==========================================================
-PROTOTYPE. Turns a Data Dictionary workbook into ONE web page people can use
+Turns a Data Dictionary workbook into ONE web page people can use
 without training: a search box, a page for every field, schema, dataset,
 audience, journey and source, and lineage you can click along --
 
@@ -52,9 +52,12 @@ from data_dictionary_explorer_and_audience_tools import dictionary_colours as co
 from toolkit_internals import output_paths  # noqa: E402  -- one folder per client
 
 SCRIPT_NAME = "data_dictionary_explorer_html_builder"
-SCRIPT_VERSION = "0.8.4"
-SCRIPT_DATE = "2026-11-26"
-SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
+SCRIPT_VERSION = "0.9.0"
+SCRIPT_DATE = "2026-11-27"
+SCRIPT_AUTHOR = "Barry Mann"
+# The line at the foot of every page (v0.9.0): the product it belongs to. A
+# client's own line is its 'credit' in config.json; this is the fallback.
+CREDIT = "Part of the Data Literacy product."
 
 RAW_PQL_MAX = 60_000        # characters of raw rule kept per audience (the rest is in the PQL file)
 
@@ -118,7 +121,8 @@ def read_summary(ws) -> dict:
         if a.startswith("Data Dictionary v"):
             meta["title"] = a
         elif a.startswith("Generated "):
-            meta["generated"] = a
+            # Workbooks before v3.5.0 end the line with a link to a personal repository.
+            meta["generated"] = re.sub(r"\s*\|\s*release notes:\s*\S+", "", a)
         elif "Profile keeps" in a and not a.startswith("PROFILE RETENTION"):
             meta["retention"].append(a)
         elif a.startswith("DATA COMPLETENESS"):
@@ -183,7 +187,10 @@ def _yes(v) -> bool:
     return str(v or "").strip().lower() in ("yes", "y", "true")
 
 
-def build_model(wbk: dict, pql: dict, workbook_name: str, label: str = "") -> dict:
+VALUES_COL = "Valid values (code = label)"
+
+
+def build_model(wbk: dict, pql: dict, workbook_name: str, label: str = "", credit: str = "") -> dict:
     schemas, s_ix = [], {}
     for r in wbk["schemas"]:
         title = str(r.get("Schema") or "").strip()
@@ -228,12 +235,16 @@ def build_model(wbk: dict, pql: dict, workbook_name: str, label: str = "") -> di
         if path not in f_ix:
             f_ix[path] = len(fields)
             fields.append({"path": path, "name": r.get("Friendly Name"), "fpath": r.get("Friendly Path"),
-                           "desc": r.get("Description"), "type": r.get("Data Type"), "on": [], "aud": []})
+                           "desc": r.get("Description"), "type": r.get("Data Type"), "note": None,
+                           "vals": None, "on": [], "aud": []})
         f = fields[f_ix[path]]
         f["name"] = f["name"] or r.get("Friendly Name")
         f["desc"] = f["desc"] or r.get("Description")
         h = hist.get((path, title), {})
         tab_row = wbk["tabs"].get(schemas[s]["tab"], {}).get(path, {})
+        # v0.9.0 (dictionary v3.5.0): the field's note and its set of valid values.
+        f["note"] = f["note"] or r.get("Note") or tab_row.get("Note")
+        f["vals"] = f["vals"] or r.get(VALUES_COL) or tab_row.get(VALUES_COL)
         f["on"].append({
             "s": s, "ident": r.get("Identity"), "req": _yes(tab_row.get("Required")),
             "rel": tab_row.get("Relationship → target"),
@@ -323,7 +334,8 @@ def build_model(wbk: dict, pql: dict, workbook_name: str, label: str = "") -> di
                      "generated": meta.get("generated"),
                      "workbook": workbook_name, "months": months, "retention": meta["retention"],
                      "gaps": meta["gaps"], "built": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                     "builder": f"{SCRIPT_NAME} v{SCRIPT_VERSION}", "explorer": SCRIPT_VERSION},
+                     "builder": f"{SCRIPT_NAME} v{SCRIPT_VERSION}", "explorer": SCRIPT_VERSION,
+                     "credit": credit or CREDIT},
             "schemas": schemas, "datasets": datasets, "fields": fields, "audiences": audiences,
             "journeys": journeys, "destinations": destinations, "sources": sources,
             "times": wbk.get("times") or []}
@@ -426,7 +438,8 @@ def main():
 
     print(f"{SCRIPT_NAME} v{SCRIPT_VERSION} ({SCRIPT_DATE})  by {SCRIPT_AUTHOR}")
     print(f"workbook {wb_path.name}  |  PQL {pql_path.name if pql_path and pql_path.exists() else '(none)'}")
-    model = build_model(read_workbook(wb_path), read_pql(pql_path), wb_path.name, opt("label", ""))
+    credit = output_paths.client_credit(output_paths.client_for_path(wb_path))
+    model = build_model(read_workbook(wb_path), read_pql(pql_path), wb_path.name, opt("label", ""), credit)
     model.setdefault("meta", {})["reportTo"] = report_to
     model["meta"]["reportCc"] = report_cc if report_to else []
     print(f"report a problem: {'emails ' + report_to + (' (cc ' + ', '.join(report_cc) + ')' if report_cc else '') if report_to else 'off (no --report-to / DD_REPORT_TO)'}")
@@ -515,6 +528,9 @@ h1{font-size:26px;margin:4px 0 6px;line-height:1.25} h2{font-size:18px;margin:30
 .b-in{background:var(--p-green-bg);color:var(--p-green)} .b-out{background:var(--p-grey-bg);color:var(--p-grey)}
 .RED{background:var(--p-red-bg);color:var(--p-red)} .AMBER{background:var(--p-amber-bg);color:var(--p-amber)} .GREEN{background:var(--p-green-bg);color:var(--p-green)} .GREY{background:var(--p-grey-bg);color:var(--p-grey)}
 .say{font-size:16px;margin:10px 0;max-width:900px} .say b{font-weight:600}
+.desc{font-size:16px;margin:10px 0;max-width:900px} .desc p{margin:0 0 8px} .desc ul{margin:0 0 8px;padding-left:22px} .desc b{font-weight:600}
+.absent{margin:10px 0;color:var(--muted, #777);font-style:italic}
+.vals td.code{font-family:Consolas,monospace;white-space:nowrap}
 .big{font-size:28px;font-weight:700;line-height:1} .big small{font-size:14px;font-weight:400;color:var(--muted)}
 .copyrow{display:flex;gap:8px;align-items:flex-start} .copyrow+.copyrow,.sqlnot{margin-top:8px}
 .report{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px} .report button.go{border-color:#C55A11;color:#C55A11;font-weight:600} .report button.go:hover{background:#C55A11;color:#fff}
@@ -588,7 +604,7 @@ path.e{fill:none;stroke:var(--edge);stroke-width:1.4} path.e.hot{stroke:var(--ed
 </head>
 <body>
 <header class="top"><div class="bar">
-  <a class="brand" href="#/">Data Dictionary Explorer<span class="ver" id="ver"></span><span class="proto">PROTOTYPE</span><small id="brand-sub"></small></a>
+  <a class="brand" href="#/">Data Dictionary Explorer<span class="ver" id="ver"></span><small id="brand-sub"></small></a>
   <div class="searchwrap" id="topsearch"></div>
   <nav class="main" id="nav">
     <a href="#/">Home</a><a href="#/fields">Fields</a><a href="#/schemas">Schemas</a><a href="#/datasets">Datasets</a><a href="#/audiences">Audiences</a><a href="#/journeys">Journeys</a><a href="#/sources">Sources</a><a href="#/times">System times</a><a href="#/help">Help</a>
@@ -604,6 +620,27 @@ const D = JSON.parse(document.getElementById("dd-data").textContent);
 const M = D.meta;
 const app = document.getElementById("app");
 const h = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+/* v0.9.0: descriptions and notes keep their paragraphs, bullet lists and **bold**. */
+const mdText = s => {
+  const inline = t => h(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  let out = "", list = false;
+  for (const ln of String(s ?? "").split(/\n/)) {
+    const m = ln.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/);
+    if (m) { if (!list) { out += "<ul>"; list = true; } out += `<li>${inline(m[1])}</li>`; continue; }
+    if (list) { out += "</ul>"; list = false; }
+    if (ln.trim()) out += `<p>${inline(ln)}</p>`;
+  }
+  return out + (list ? "</ul>" : "");
+};
+/* No description: say so, so gaps are visible to whoever fills them in. */
+const descBlock = (d, what) => d ? `<div class="desc">${mdText(d)}</div>` : `<p class="absent">Description absent – none has been written for this ${what} yet.</p>`;
+const valuePairs = v => String(v || "").split(/;\s*/).filter(Boolean).map(x => { const i = x.indexOf(" = "); return i < 0 ? [x, ""] : [x.slice(0, i), x.slice(i + 3)]; });
+const valuesBlock = f => {
+  const pairs = valuePairs(f.vals);
+  if (!pairs.length) return "";
+  return `<h2>Valid values</h2><p class="sub">The values this field is set up to hold${fieldEnum(f) ? " – and the only ones it accepts" : ""}.</p>
+    <table class="vals"><thead><tr><th>Code</th><th>Meaning</th></tr></thead><tbody>${pairs.map(([c, l]) => `<tr><td class="code">${h(c)}</td><td>${h(l || "–")}</td></tr>`).join("")}</tbody></table>`;
+};
 const num = v => (v === null || v === undefined || v === "") ? null : (typeof v === "number" ? v : (isNaN(+v) ? null : +v));
 const fmt = (v, dp) => { const n = num(v); return n === null ? "–" : n.toLocaleString("en-GB", {maximumFractionDigits: dp ?? 1}); };
 const plural = (n, one, many) => `${fmt(n, 0)} ${n === 1 ? one : (many || one + "s")}`;
@@ -702,7 +739,7 @@ function aaNote(what) {
 const IDX = [];
 D.fields.forEach((f, i) => IDX.push({t: "f", i, title: fieldLabel(f), sub: f.path,
   vals: [...new Set(f.on.flatMap(o => String(o.top || "").split(" | ")).filter(Boolean))],
-  hay: [f.name, f.path, f.fpath, f.desc, ...f.on.map(o => D.schemas[o.s].title), ...f.on.map(o => o.top), ...f.on.map(o => o.enum)].join(" ").toLowerCase()}));
+  hay: [f.name, f.path, f.fpath, f.desc, f.note, f.vals, ...f.on.map(o => D.schemas[o.s].title), ...f.on.map(o => o.top), ...f.on.map(o => o.enum)].join(" ").toLowerCase()}));
 D.schemas.forEach((s, i) => IDX.push({t: "s", i, title: s.name, sub: `${kindWord(s.kind)} schema · ${plural(s.f.length, "field")}`,
   hay: [s.tab, s.title, s.desc, s.cls, s.tables].join(" ").toLowerCase()}));
 D.datasets.forEach((d, i) => IDX.push({t: "d", i, title: d.name || d.table, sub: `dataset · ${d.table || ""}`,
@@ -1271,10 +1308,12 @@ function pageField(i) {
   return `<div class="crumb"><a href="#/fields">Fields</a> › ${h(f.fpath || f.path)}</div>
     <h1>${h(fieldLabel(f))}</h1>
     <div class="copyrow" style="max-width:760px"><pre class="code">${h(f.path)}</pre>${copyBtn(f.path)}</div>
-    ${f.desc ? `<p class="say">${h(f.desc)}</p>` : ""}
+    ${descBlock(f.desc, "field")}
+    ${f.note ? `<div class="panel" style="margin:10px 0"><h3 style="margin-top:0">Note</h3><div class="desc">${mdText(f.note)}</div></div>` : ""}
     <p class="say">${say.join(" ")}</p>
     ${fieldEnum(f) ? `<div class="panel" style="border-left:4px solid #C55A11;margin:10px 0"><b>Only certain values are allowed.</b> This field accepts only the values below. Anything else is <b>turned away when the data arrives</b>, so it goes missing. If a new value is needed, the list has to be updated first.<div class="sub" style="margin-top:6px">${h(fieldEnum(f).replace(/^Yes – o/, "O"))}</div></div>` : ""}
     ${ident || rel ? `<p>${ident ? `<span class="badge b-profile">Identity: ${h(ident)}</span>` : ""}${rel ? `<span class="badge b-other">Links to ${h(rel)}</span>` : ""}</p>` : ""}
+    ${valuesBlock(f)}
     <h2>Lineage</h2>
     ${lineage([
       srcCol(ds),
@@ -1372,7 +1411,7 @@ function pageSchema(i) {
   return `<div class="crumb"><a href="#/schemas">Schemas</a> › ${h(s.title)}</div>
     <h1>${h(s.name)}</h1>
     <p><span class="badge b-${kind}">${kindWord(s.kind)}</span>${profileWord(s.profile)}</p>
-    ${s.desc && ![s.tab, s.name, s.title].includes(s.desc) ? `<p class="say">${h(s.desc)}</p>` : ""}
+    ${descBlock(s.desc && ![s.tab, s.name, s.title].includes(s.desc) ? s.desc : "", "schema")}
     <p class="say">This ${term("schema", "schema")} describes ${what}. It has <b>${plural(s.f.length, "field")}</b> and <b>${plural(s.ds.length, "dataset")}</b>${s.profile ? ", and its data is in Profile, so audiences can use it" : ". None of its data is in Profile, so audiences can't use it directly (it's for SQL and reporting)"}.</p>
     <div class="facts">
       <div>Data class<b>${h(s.cls || "–")}</b></div><div>Data lake<b>${fmt(s.rows, 0)} rows · ${fmt(s.gb, 2)} GB</b></div>
@@ -1399,7 +1438,7 @@ function pageDataset(i) {
   const aud = s && inP ? schemaAud(d.s).sort(audSort) : [];
   return `<div class="crumb"><a href="#/datasets">Datasets</a> › ${h(d.table || d.name)}</div>
     <h1>${h(d.name || d.table)}</h1><p>${inP ? '<span class="badge b-in">In Profile</span>' : '<span class="badge b-out">Data lake only</span>'}</p>
-    ${d.desc ? `<p class="say">${h(d.desc)}</p>` : ""}
+    ${descBlock(d.desc, "dataset")}
     <p class="say">${inP ? `This ${term("dataset", "dataset")} is loaded into ${term("Profile", "profile")}, so audiences can use its data${num(d.pttl) !== null ? `; Profile keeps it for <b>${fmt(d.pttl, 0)} days</b>` : ""}.` : `This ${term("dataset", "dataset")} is not loaded into Profile: audiences can't use it, but SQL in Query Service can.`}
       The ${term("data lake", "lake")} holds <b>${fmt(d.rows, 0)} rows</b> (${fmt(d.gb, 2)} GB)${num(d.ttl) !== null ? ` and keeps them for ${fmt(d.ttl, 0)} days` : ", with no expiry set"}.</p>
     ${d.fed ? `<p class="say">Fed by: ${h(d.fed)}.</p>` : ""}
@@ -1437,7 +1476,7 @@ function pageAudience(i) {
   return `<div class="crumb"><a href="#/audiences">Audiences</a> › ${h(a.id)}</div>
     <h1>${h(a.name)}</h1>
     <p>${whereBadge(a)}${ragBadge(a)}${a.eval ? evalPill(a.eval) : ""}${a.life ? lifePill(a.life) : ""}${(a.tags || "").split(/\s*[,;|]\s*/).filter(Boolean).map(t => `<span class="badge b-aud">${h(t)}</span>`).join("")}</p>
-    ${a.desc ? `<p class="say">${h(a.desc)}</p>` : ""}
+    ${descBlock(a.desc, "audience")}
     <p class="say">${noRule ? `This audience has no rule inside Adobe: it was ${a.origin ? `made by <b>${h(a.origin)}</b>` : "uploaded or made elsewhere"}, so there are no fields to trace.`
       : `It reads <b>${plural(a.f.length, "field")}</b>.`}
       ${famSay.length ? ` ${famSay.join("; ")}.` : " It has no parent or child audiences."}</p>
@@ -1513,11 +1552,12 @@ document.addEventListener("click", ev => {
 
 function pageFields() {
   const FS = showRows("f", D.fields);
-  return listPage("Fields", `Every field across every schema, ${fmt(FS.length, 0)} in all. Click a column heading to sort; click a field for its full story.${aaNote("fields")}`,
+  return listPage("Fields", `Every field across every schema, ${fmt(FS.length, 0)} in all, <b>${fmt(FS.filter(f => f.desc).length, 0)}</b> with a description. Click a column heading to sort; click a field for its full story.${aaNote("fields")}`,
     "t-fields", fieldCols(), FS,
     [{label: "Used by an audience", test: f => f.aud.length > 0}, {label: "In Profile", test: f => f.on.some(o => D.schemas[o.s].profile)},
      {label: "12+ months held", test: f => f.on.some(o => num(o.months) >= 12)}, {label: "Profile records", test: f => f.on.some(o => kindOf(D.schemas[o.s].kind) === "profile")},
-     {label: "Events", test: f => f.on.some(o => kindOf(D.schemas[o.s].kind) === "event")}], {sort: 7, dir: -1});
+     {label: "Events", test: f => f.on.some(o => kindOf(D.schemas[o.s].kind) === "event")},
+     {label: "Description absent", test: f => !f.desc}, {label: "Has valid values", test: f => !!f.vals}], {sort: 7, dir: -1});
 }
 function pageSchemas() {
   const cols = [
@@ -1531,13 +1571,15 @@ function pageSchemas() {
   ];
   return listPage("Schemas", `A ${term("schema", "schema")} is the blueprint for one kind of data. Purple are customer records, blue are events, green are lookups.${aaNote("schemas")}`,
     "t-schemas", cols, showRows("s", D.schemas),
-    [{label: "In Profile", test: s => s.profile}, {label: "Profile records", test: s => kindOf(s.kind) === "profile"}, {label: "Events", test: s => kindOf(s.kind) === "event"}, {label: "Lookups / other", test: s => kindOf(s.kind) === "other"}],
+    [{label: "In Profile", test: s => s.profile}, {label: "Profile records", test: s => kindOf(s.kind) === "profile"}, {label: "Events", test: s => kindOf(s.kind) === "event"}, {label: "Lookups / other", test: s => kindOf(s.kind) === "other"},
+     {label: "Description absent", test: s => !(s.desc && ![s.tab, s.name, s.title].includes(s.desc))}],
     {sort: 6, dir: -1});
 }
 function pageDatasets() {
   return listPage("Datasets", `A ${term("dataset", "dataset")} is where data actually lands. All ${fmt(showRows("d", D.datasets).length, 0)} are listed, including those whose schema was left out of this dictionary.${aaNote("datasets")}`,
     "t-datasets", dsCols(), showRows("d", D.datasets),
-    [{label: "In Profile", test: dsInProfile}, {label: "Schema in this dictionary", test: d => d.s >= 0}, {label: "Has rows", test: d => num(d.rows) > 0}],
+    [{label: "In Profile", test: dsInProfile}, {label: "Schema in this dictionary", test: d => d.s >= 0}, {label: "Has rows", test: d => num(d.rows) > 0},
+     {label: "Description absent", test: d => !d.desc}],
     {sort: 3, dir: -1, on: new Set([1])});
 }
 function pageAudiences(rag) {
@@ -1545,7 +1587,8 @@ function pageAudiences(rag) {
     {label: "Published", test: a => /publish/i.test(a.life || "")}, {label: "Streaming", test: a => /stream/i.test(a.eval || "")}, {label: "Batch", test: a => /batch/i.test(a.eval || "")},
     {label: "Has a rule", test: a => a.f.length || a.dep.length},
     {label: "In use", test: a => /^In use/.test(a.where || "")}, {label: "Not live", test: a => /^Not live/.test(a.where || "")},
-    {label: "Nothing found using it", test: a => /^Nothing found/.test(a.where || "")}];
+    {label: "Nothing found using it", test: a => /^Nothing found/.test(a.where || "")},
+    {label: "Description absent", test: a => !a.desc}];
   const want = {RED: "RED", unused: "Nothing found using it", notlive: "Not live"}[rag];
   const on = new Set(want ? [chips.findIndex(c => c.label === want), ...(rag === "unused" ? [3] : [])] : []);
   return listPage("Audiences", `Every ${term("audience", "audience")} in ${h(M.label)}. Complexity is how heavy the rule is for Adobe to work out (RED is heaviest).`,
@@ -1633,7 +1676,7 @@ function pageHelp() {
    <div class="panel"><h3 style="margin-top:0">The month-by-month strip</h3>${strip([null, 0, "?", 40, 75, 100])}${STRIP_LEGEND}
     <p style="margin-top:10px">A <b>“?”</b> month means data arrived but couldn't be read from the data lake – usually because it went straight into Profile, or the lake keeps only empty placeholder files for it. It is <b>not</b> the same as “no data”. To check by hand, open the field and use <b>SQL to check it yourself</b>.</p></div>
   </div>
-  <p class="foot">Built from <b>${h(M.workbook)}</b> (${h(M.generated || "")}) by ${h(M.builder)} on ${h(M.built)}. Prototype – tell Barry what's missing or confusing.</p>`;
+  <p class="foot">Built from <b>${h(M.workbook)}</b> (${h(M.generated || "")}) by ${h(M.builder)} on ${h(M.built)}. ${h(M.credit || "")}</p>`;
 }
 
 /* ---------- router ---------- */
@@ -1663,7 +1706,7 @@ function route() {
   else if (kind === "search") html = pageSearch(key);
   else if (kind === "help") html = pageHelp();
   else html = miss("page");
-  app.innerHTML = html + `<div class="foot">Data Dictionary Explorer (prototype) · ${h(M.label)} · from ${h(M.workbook)} · ${h(M.generated || "")} · Barry Mann (barrymann.com)</div>`;
+  app.innerHTML = html + `<div class="foot">Data Dictionary Explorer · ${h(M.label)} · from ${h(M.workbook)} · ${h(M.generated || "")} · ${h(M.credit || "")}</div>`;
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#/" + nav));
   const big = document.getElementById("bigsearch");
   if (big) mountSearch(big, true);

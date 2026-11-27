@@ -79,6 +79,25 @@ def client_label(name: str, config_file: Path = CONFIG_FILE) -> str:
     return (clients(config_file).get(name) or {}).get("label") or name
 
 
+def client_credit(name: str, config_file: Path = CONFIG_FILE) -> str:
+    """The line crediting the product a client's dictionaries belong to (its
+    'credit' in config.json); '' when it has none."""
+    return str((clients(config_file).get(name) or {}).get("credit") or "").strip()
+
+
+def client_for_path(path: Path, config_file: Path = CONFIG_FILE) -> str:
+    """The client whose output folder holds `path`, or ''."""
+    try:
+        p = Path(path).resolve()
+    except OSError:
+        return ""
+    for name in clients(config_file):
+        root = client_root(name, config_file).resolve()
+        if root == p or root in p.parents:
+            return name
+    return ""
+
+
 def sandbox_title(org_id: str, sandbox: str, api_title: str = "",
                   config_file: Path = CONFIG_FILE) -> str:
     """The name people know a sandbox by, with the client in front so nobody
