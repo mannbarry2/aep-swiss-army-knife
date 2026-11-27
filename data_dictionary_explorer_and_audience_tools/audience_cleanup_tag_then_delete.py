@@ -2,8 +2,9 @@
 """
 data_dictionary_explorer_and_audience_tools/audience_cleanup_tag_then_delete.py  (AEP Swiss Army Knife)
 =======================================================================================================
-Question it answers: of the audiences on a clean-up list, which can safely be
-deleted -- and then, in careful stages, tag them and delete them.
+Question it answers: of the audiences on a clean-up list, which can be
+unpublished or deleted without breaking anything live -- and then, in careful
+stages, tag them, unpublish them, and delete them.
 
 You are handed a spreadsheet of audience NAMES to delete. This tool:
 
@@ -11,51 +12,56 @@ You are handed a spreadsheet of audience NAMES to delete. This tool:
      DELETE cell is y / yes / true / x);
   2. finds each name among every audience in the sandbox (inactive ones too --
      Adobe's default listing hides them);
-  3. checks each one is safe to delete. An audience is BLOCKED when it is:
-       * a system audience,
-       * read by an AJO journey version that is live or still a draft (Adobe
-         does not check journeys before a delete -- its own docs say so -- so
-         this tool does). Stopped and Finished journeys do not block; they are
-         named in the Note column,
-       * activated in any destination dataflow, switched on or off,
-       * built on by another audience (Adobe refuses that delete anyway; when
-         that audience is on the list too, delete it first and the next run
-         frees this one),
-       * published, ONLY with --block-published (published audiences may be
-         deleted by default: Adobe allows it when nothing depends on them);
-  4. writes one workbook saying, row by row, what it found and why.
+  3. checks each one against what is LIVE. An audience is BLOCKED when:
+       * a live AJO journey uses it -- read directly (Read Audience, Audience
+         Qualification) or named anywhere in the definition, such as an
+         inAudience("name") condition, which carries no audience id. Adobe does
+         not check journeys before an unpublish or delete; this tool does;
+       * an audience built on it, at ANY depth, feeds a live journey (the chain
+         is written out: audience <- built on by ... <- journey);
+       * it is activated in a destination dataflow;
+       * an active audience NOT on the list is built on it (Adobe refuses), or
+         one on the list that is built on it is blocked itself;
+       * a system audience; or published, ONLY with --block-published.
+     Journeys that are not live (draft, stopped, finished, paused) do not
+     block; they are listed in their own column. Live = Live/Deployed, and
+     Closed (no new entrants, still running for those already in it);
+  4. writes one workbook: a risk verdict per row and a question to put back to
+     whoever made the list.
 
-That is the default run, and it is READ-ONLY. Two flags write to AEP, each in
+That is the default run, and it is READ-ONLY. These flags write to AEP, each in
 its own run, each saying exactly what it will change first:
 
-  --tag              add the tag (default DESTROY) to every audience that is
-                     safe to delete, so a person can review them in the UI.
-                     Creates the tag (Uncategorized) if the org has none by
-                     that name. Existing tags on the audience are kept.
-  --delete --limit=N delete at most N audiences. Only ones that are on the
-                     list, safe to delete on THIS run's fresh checks, AND
-                     already carry the tag -- so nothing is deleted that was
-                     not first tagged and looked at. Each is re-read just
-                     before its delete (name unchanged, tag still there), its
-                     full definition is saved to a backup file first, and a
+  --tag              add the tag (default DESTROY) to every CLEAR audience, so
+                     a person can review them in the UI. Creates the tag
+                     (Uncategorized) if the org has none. Other tags are kept.
+  --unpublish        make tagged CLEAR audiences inactive (Adobe's
+                     lifecycleState PATCH), audiences built on others first.
+                     Each one's previous state is written to
+                     output/audience_cleanup_unpublished_<sandbox>.jsonl
+                     BEFORE the change.
+  --republish        undo: put every audience in that file back to the state
+                     it had. Needs no list.
+  --delete --limit=N delete at most N tagged CLEAR audiences with nothing built
+                     on them. Each is re-read first, its full definition saved
+                     to output/audience_cleanup_deleted_<sandbox>.jsonl, and a
                      404 afterwards confirms it is gone.
 
---limit also works with --tag (try one first: --tag --limit=1).
+--limit works with every writer (try one first: --unpublish --limit=1).
 
 If the audience list, the journeys or the destinations cannot be read in full,
-both writers refuse to run: "nothing found using it" is never claimed on a
-partial read.
+the writers refuse to run.
 
 Writes ONE workbook, overwritten each run, beside the input list unless --out
-is given: "Audience clean-up - <client sandbox title>.xlsx". Deleted audiences'
-full definitions are appended to output/audience_cleanup_deleted_<sandbox>.jsonl
-in the repo (run-to-run state, never synced, gitignored).
+is given: "Audience clean-up - <client sandbox title>.xlsx".
 
 Usage (from the repo root):
     python data_dictionary_explorer_and_audience_tools/audience_cleanup_tag_then_delete.py "<credential>" --sandbox=prod --list="<path to list.xlsx>"
-    ... --tag --limit=1          # tag one, look at it in the UI
-    ... --tag                    # tag every audience that is safe to delete
-    ... --delete --limit=10      # delete ten tagged audiences
+    ... --tag                    # tag every CLEAR audience
+    ... --unpublish --limit=1    # unpublish one, look at it
+    ... --unpublish              # unpublish the rest
+    ... --republish              # undo the unpublish
+    ... --delete --limit=10      # delete ten
 
 Times are UTC. Credentials come from the credential loader (keyring first).
 """
@@ -83,7 +89,7 @@ from toolkit_internals.house_style_excel_writer import Book, stable_name  # noqa
 from data_dictionary_explorer_and_audience_tools import lineage_sources_journeys_and_destinations as lineage  # noqa: E402
 
 SCRIPT_NAME = "audience_cleanup_tag_then_delete"
-SCRIPT_VERSION = "1.0.0"
+SCRIPT_VERSION = "1.1.0"
 SCRIPT_DATE = "2026-11-27"
 SCRIPT_AUTHOR = "Barry Mann (barrymann.com)"
 
@@ -94,9 +100,6 @@ DEFAULT_SCOPES = "openid,AdobeID,read_organizations,additional_info.projectedPro
 AUDIENCES_URL = "https://platform.adobe.io/data/core/ups/audiences"
 TAGS_URL = "https://experience.adobe.io/unifiedtags/tags"
 YES = {"y", "yes", "true", "x", "1"}
-# Journey statuses that no longer use an audience. Everything else (live,
-# closed -- still running for those already in it --, draft) blocks a delete.
-ENDED_JOURNEY = {"stopped", "finished"}
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger(SCRIPT_NAME)
@@ -325,17 +328,75 @@ def utc(ms) -> str:
 # ----------------------------------------------------------------------------
 # The verdict
 # ----------------------------------------------------------------------------
-def assess(items, auds, use, journeys, deps, tag_id, block_published):
-    by_name: dict[str, list] = {}
+def jname(j: dict) -> str:
+    return f"{j['name']} v{j['version']} ({j['status']})" if j.get("version") else f"{j['name']} ({j['status']})"
+
+
+def live_use(auds, use, journeys) -> dict[str, list]:
+    """{audience id: [live journey versions that use it]} for EVERY audience in
+    the sandbox -- read directly (Read Audience / Audience Qualification) or
+    named anywhere in the definition (an inAudience("name") condition)."""
+    live = [j for j in journeys if j["live"]]
+    out: dict[str, list] = {}
     for a in auds:
-        by_name.setdefault(a.get("name") or "", []).append(a)
+        u = use.get(a["id"], {})
+        direct = {x["id"] for x in u.get("live", [])}
+        hits = [jname(j) for j in u.get("live", [])]
+        nm = a.get("name") or ""
+        for j in live:
+            if j["id"] in direct:
+                continue
+            if a["id"].lower() in j["ids"] or (nm.strip() and (nm in j["strings"] or nm.strip() in j["strings"])):
+                hits.append(jname(j) + " -- named in a condition")
+        if hits:
+            out[a["id"]] = list(dict.fromkeys(hits))
+    return out
+
+
+def chain_to_live(aid: str, deps: dict, live: dict, names: dict, state: dict) -> list[str]:
+    """Shortest chain from an audience, up through the audiences built on it
+    (any depth), to one that a live journey uses -- or [] when none does.
+    Inactive audiences are skipped: they are not evaluated, so feed nothing."""
+    from collections import deque
+    prev, q = {aid: None}, deque([aid])
+    while q:
+        cur = q.popleft()
+        for k in sorted(deps.get(cur) or ()):
+            if k in prev or state.get(k) == "inactive":
+                continue
+            prev[k] = cur
+            if k in live:
+                path, n = [], k
+                while n is not None:
+                    path.append(names.get(n, n))
+                    n = prev[n]
+                return list(reversed(path)) + [live[k][0].split(" -- ")[0]]
+            q.append(k)
+    return []
+
+
+def assess(items, auds, use, journeys, deps, tag_id, block_published):
+    """Match each list row to one audience and decide CLEAR or BLOCKED.
+
+    BLOCKED (each is a risk to put back to whoever made the list):
+      * a LIVE journey uses it -- read directly or named in a condition;
+      * an audience built on it, at any depth, feeds a live journey;
+      * it is activated in a destination dataflow;
+      * an active audience NOT on the list is built on it (Adobe refuses);
+      * an audience on the list that is built on it is itself blocked;
+      * a system audience; published, with --block-published.
+    Journeys that are not live (draft, stopped, finished, paused) do not block."""
+    by_name: dict[str, list] = {}
     by_stripped: dict[str, list] = {}
     for a in auds:
+        by_name.setdefault(a.get("name") or "", []).append(a)
         by_stripped.setdefault((a.get("name") or "").strip(), []).append(a)
     names = {a["id"]: a.get("name") or a["id"] for a in auds}
-    listed_ids = set()
+    state = {a["id"]: a.get("lifecycleState") or "" for a in auds}
+    live = live_use(auds, use, journeys)
+    listed: dict[str, dict] = {}
     for it in items:
-        it.update(aud=None, verdict="", why="", note="")
+        it.update(aud=None, verdict="", why="", note="", reasons=[])
         if it.get("skip"):
             it["verdict"], it["why"] = "SKIPPED", it["skip"]
             continue
@@ -352,58 +413,98 @@ def assess(items, auds, use, journeys, deps, tag_id, block_published):
             it["why"] = f"{len(hits)} audiences share this name: " + ", ".join(h["id"] for h in hits)
             continue
         it["aud"] = hits[0]
-        listed_ids.add(hits[0]["id"])
-    active = [j for j in journeys if str(j["status"]).lower() not in ENDED_JOURNEY]
+        listed[hits[0]["id"]] = it
 
-    def jname(j):
-        return f"{j['name']} v{j['version']} ({j['status']})" if j["version"] else f"{j['name']} ({j['status']})"
-
-    for it in items:
-        a = it["aud"]
-        if not a:
-            continue
-        why = []
-        if a.get("isSystem"):
-            why.append("system audience")
-        if (a.get("lifecycleState") or "") == "published" and block_published:
-            why.append("published")
-        u = use.get(a["id"], {})
+    for aid, it in listed.items():
+        a, r = it["aud"], it["reasons"]
+        u = use.get(aid, {})
         jv = u.get("live", []) + u.get("other", [])
-        it["live_j"] = list(dict.fromkeys(jname(j) for j in jv if j["live"]))
-        it["draft_j"] = list(dict.fromkeys(jname(j) for j in jv if not j["live"]
-                                           and str(j["status"]).lower() not in ENDED_JOURNEY))
-        it["ended_j"] = list(dict.fromkeys(jname(j) for j in jv if str(j["status"]).lower() in ENDED_JOURNEY))
-        # Second check: the id or the exact name anywhere in a journey that has not ended.
-        seen = {j["id"] for j in jv}
-        nm = a.get("name") or ""
-        named = [j for j in active if j["id"] not in seen
-                 and (a["id"].lower() in j["ids"] or (nm.strip() and (nm in j["strings"] or nm.strip() in j["strings"])))]
-        it["text_live"] = list(dict.fromkeys(jname(j) for j in named if j["live"]))
-        it["text_j"] = list(dict.fromkeys(jname(j) for j in named))
-        if it["live_j"]:
-            why.append(f"feeds {len(it['live_j'])} LIVE journey version(s)")
-        if it["draft_j"]:
-            why.append(f"read by {len(it['draft_j'])} draft / paused journey version(s)")
-        if it["text_live"]:
-            why.append(f"named in {len(it['text_live'])} LIVE journey version(s) (text check)")
-        if it["text_j"]:
-            why.append(f"named in {len(it['text_j'])} journey version(s) that have not ended")
+        it["live_j"] = live.get(aid, [])
+        it["other_j"] = list(dict.fromkeys(jname(j) for j in jv if not j["live"]))
+        it["chain"] = [] if it["live_j"] else chain_to_live(aid, deps, live, names, state)
         it["dests"] = [f"{f['destination']} - {f['name']}" + ("" if f["live"] else " (switched off)")
                        for f in u.get("dest_on", []) + u.get("dest_off", [])]
-        if it["dests"]:
-            why.append(f"activated in {len(it['dests'])} destination dataflow(s)")
-        kids = sorted(deps.get(a["id"]) or ())
+        kids = [k for k in sorted(deps.get(aid) or ()) if state.get(k) != "inactive"]
         it["kids"] = [names.get(k, k) for k in kids]
-        it["kids_off"] = [names.get(k, k) for k in kids if k not in listed_ids]
-        it["kids_listed"] = sum(k in listed_ids for k in kids)
-        if kids:
-            why.append(f"built on by {len(kids)} audience(s)"
-                       + (f", {it['kids_listed']} of them also on this list -- delete those first"
-                          if it["kids_listed"] else ""))
-        it["verdict"] = "BLOCKED" if why else "OK TO DELETE"
-        it["why"] = " | ".join(why)
-        it["tagged"] = bool(tag_id and tag_id in (a.get("tags") or []))
+        it["kid_ids"] = [k for k in kids if k in listed]
+        it["kids_off"] = [names.get(k, k) for k in kids if k not in listed]
+        if it["live_j"]:
+            r.append(("live", f"used by {len(it['live_j'])} LIVE journey version(s)"))
+        if it["chain"]:
+            r.append(("chain", "an audience built on it feeds a LIVE journey: " + " <- ".join(it["chain"])))
+        if any(not d.endswith("(switched off)") for d in it["dests"]):
+            r.append(("dest", "sent to a live destination"))
+        elif it["dests"]:
+            r.append(("dest_off", "mapped to a switched-off destination"))
+        if a.get("isSystem"):
+            r.append(("system", "system audience"))
+        if it["kids_off"]:
+            r.append(("kids_off", f"{len(it['kids_off'])} active audience(s) NOT on the list are built on it"))
+        if state.get(aid) == "published" and block_published:
+            r.append(("published", "published"))
+
+    # Builders all on the list: this one is clear only when every one of them is.
+    changed = True
+    while changed:
+        changed = False
+        for aid, it in listed.items():
+            if it["reasons"] or it.get("_blocked_by_kid"):
+                continue
+            bad = [k for k in it["kid_ids"] if listed[k]["reasons"] or listed[k].get("_blocked_by_kid")]
+            if bad:
+                it["_blocked_by_kid"] = names.get(bad[0], bad[0])
+                changed = True
+    for it in listed.values():
+        if it.get("_blocked_by_kid"):
+            it["reasons"].append(("kid_blocked", f"built on by {it['_blocked_by_kid']}, which is at risk"))
+        it["verdict"] = "BLOCKED" if it["reasons"] else "CLEAR"
+        it["why"] = " | ".join(w for _, w in it["reasons"])
+        it["tagged"] = bool(tag_id and tag_id in (it["aud"].get("tags") or []))
     return items
+
+
+def risk(it: dict) -> tuple[str, str, str]:
+    """(risk verdict, RAG, question for whoever made the list), worst first."""
+    v = it["verdict"]
+    if v == "NOT FOUND":
+        return "NOT FOUND", "GREY", "Not in the sandbox under this name. Already deleted, or renamed?"
+    if v == "AMBIGUOUS":
+        return "CHECK - name not unique", "AMBER", "Several audiences have this name. Which one (audience id)?"
+    if v == "SKIPPED":
+        return "SKIPPED", "GREY", it["why"]
+    k = {kind for kind, _ in it["reasons"]}
+    if "live" in k:
+        j = it["live_j"][0]
+        how = "names it in a condition step" if "named in a condition" in j else "uses it"
+        return ("RISK - used by a LIVE journey", "RED",
+                f"Live journey {j.split(' -- ')[0]} {how}"
+                + (f" (and {len(it['live_j']) - 1} more)" if len(it["live_j"]) > 1 else "")
+                + ". Unpublishing it breaks a running journey. Why is it on the list?")
+    if "chain" in k:
+        return ("RISK - feeds a LIVE journey through another audience", "RED",
+                "Feeds a live journey through: " + " <- ".join(it["chain"])
+                + ". Unpublishing it breaks that journey. Why is it on the list?")
+    if "dest" in k:
+        return ("RISK - sent to a live destination", "RED",
+                "Activated to a live destination. Is stopping that feed intended?")
+    if "system" in k:
+        return "RISK - system audience", "RED", "A system audience. Not ours to remove."
+    if "kids_off" in k:
+        return ("RISK - other audiences are built on it", "RED",
+                f"{len(it['kids_off'])} active audience(s) NOT on the list are built on it "
+                f"(e.g. {it['kids_off'][0]}). Adobe will refuse. Remove those too, or keep this one?")
+    if "kid_blocked" in k:
+        return ("RISK - built on by an audience at risk", "RED",
+                f"{it['_blocked_by_kid']} is built on it and is at risk itself. Resolve that one first.")
+    if "dest_off" in k:
+        return "CHECK - in a switched-off destination", "AMBER", "Still mapped to a destination. Unmap it first?"
+    if "published" in k:
+        return "BLOCKED - published", "AMBER", ""
+    if (it["aud"].get("lifecycleState") or "") == "inactive":
+        return "CLEAR - already unpublished", "GREEN", ""
+    if it["kid_ids"]:
+        return "CLEAR - after the audiences built on it", "GREEN", ""
+    return "CLEAR", "GREEN", ""
 
 
 # ----------------------------------------------------------------------------
@@ -427,8 +528,12 @@ def ensure_tag(api: Api, tags: list[dict], name: str) -> str:
     return tid
 
 
+def aud_url(aid: str) -> str:
+    return f"{AUDIENCES_URL}/{urllib.parse.quote(aid, safe='')}"
+
+
 def fresh(api: Api, aid: str) -> dict:
-    return api.get(f"{AUDIENCES_URL}/{urllib.parse.quote(aid, safe='')}")
+    return api.get(aud_url(aid))
 
 
 def tag_one(api: Api, it: dict, tag_id: str) -> str:
@@ -443,8 +548,7 @@ def tag_one(api: Api, it: dict, tag_id: str) -> str:
     if tag_id in tags:
         return "ALREADY TAGGED"
     try:
-        api.call("PATCH", f"{AUDIENCES_URL}/{urllib.parse.quote(a['id'], safe='')}",
-                 [{"op": "add", "path": "/tags", "value": tags + [tag_id]}])
+        api.call("PATCH", aud_url(a["id"]), [{"op": "add", "path": "/tags", "value": tags + [tag_id]}])
         after = fresh(api, a["id"])
     except Exception as e:
         return f"FAILED: {err_text(e)}"
@@ -458,9 +562,83 @@ def tag_one(api: Api, it: dict, tag_id: str) -> str:
     return "TAGGED"
 
 
+def set_state(api: Api, aid: str, value: str) -> str:
+    """PATCH lifecycleState (Adobe's own documented example) and read it back."""
+    try:
+        api.call("PATCH", aud_url(aid), [{"op": "add", "path": "/lifecycleState", "value": value}])
+        got = fresh(api, aid).get("lifecycleState") or ""
+    except Exception as e:
+        return f"FAILED: {err_text(e)}"
+    return "OK" if got == value else f"FAILED: state is {got!r} after the PATCH"
+
+
+def unpublish_one(api: Api, it: dict, tag_id: str, record: Path) -> str:
+    a = it["aud"]
+    try:
+        cur = fresh(api, a["id"])
+    except Exception as e:
+        return f"FAILED to re-read: {err_text(e)}"
+    if (cur.get("name") or "") != (a.get("name") or ""):
+        return "SKIPPED: name changed since the listing"
+    if tag_id not in [str(t) for t in cur.get("tags") or []]:
+        return "SKIPPED: tag has been taken off"
+    before = cur.get("lifecycleState") or ""
+    if before == "inactive":
+        return "ALREADY UNPUBLISHED"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    with record.open("a", encoding="utf-8") as fh:            # written BEFORE the change
+        fh.write(json.dumps({"utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                             "id": a["id"], "name": a.get("name"), "previous": before},
+                            ensure_ascii=False) + "\n")
+    r = set_state(api, a["id"], "inactive")
+    return "UNPUBLISHED" if r == "OK" else r
+
+
+def unpublish_in_order(api: Api, todo: list[dict], tag_id: str, record: Path, limit: int) -> dict:
+    """Audiences built on others go first: Adobe will not deactivate an
+    audience while an active audience is built on it."""
+    done, pending, out, n = set(), {it["aud"]["id"]: it for it in todo}, {}, 0
+    while pending and (not limit or n < limit):
+        ready = [aid for aid, it in pending.items() if all(k in done for k in it["kid_ids"])]
+        if not ready:
+            break
+        for aid in ready:
+            if limit and n >= limit:
+                break
+            it = pending.pop(aid)
+            n += 1
+            out[aid] = r = unpublish_one(api, it, tag_id, record)
+            if r in ("UNPUBLISHED", "ALREADY UNPUBLISHED"):
+                done.add(aid)
+            log.info(f"  [{n}] {r}: {it['name']}")
+    if not limit or n < limit:
+        for aid in pending:
+            out[aid] = "SKIPPED: an audience built on it was not unpublished"
+    return out
+
+
+def republish(api: Api, record: Path, limit: int) -> dict:
+    """Undo --unpublish: put each audience back to the state it had, newest
+    first, so an audience goes back before the ones built on it."""
+    if not record.exists():
+        raise Fatal(f"nothing to undo: {record} does not exist")
+    rows = [json.loads(x) for x in record.read_text(encoding="utf-8").splitlines() if x.strip()]
+    out, seen = {}, set()
+    for r in reversed(rows):
+        if r["id"] in seen:
+            continue
+        seen.add(r["id"])
+        if limit and len(out) >= limit:
+            break
+        res = set_state(api, r["id"], r["previous"] or "published")
+        out[r["id"]] = f"PUT BACK to {r['previous']}" if res == "OK" else res
+        log.info(f"  {out[r['id']]}: {r['name']}")
+    return out
+
+
 def delete_one(api: Api, it: dict, tag_id: str, backup: Path) -> str:
     a = it["aud"]
-    url = f"{AUDIENCES_URL}/{urllib.parse.quote(a['id'], safe='')}"
+    url = aud_url(a["id"])
     try:
         cur = fresh(api, a["id"])
     except Exception as e:
@@ -470,7 +648,7 @@ def delete_one(api: Api, it: dict, tag_id: str, backup: Path) -> str:
     if tag_id not in [str(t) for t in cur.get("tags") or []]:
         return "SKIPPED: tag has been taken off"
     if cur.get("dependents"):
-        return "SKIPPED: has dependents now"
+        return "SKIPPED: other audiences are built on it"
     backup.parent.mkdir(parents=True, exist_ok=True)
     with backup.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps({"deleted_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -493,91 +671,42 @@ def delete_one(api: Api, it: dict, tag_id: str, backup: Path) -> str:
 # ----------------------------------------------------------------------------
 # Workbook
 # ----------------------------------------------------------------------------
-def risk(it: dict) -> tuple[str, str, str]:
-    """(risk verdict, RAG, question for whoever made the list), worst risk first."""
-    v = it["verdict"]
-    if v == "NOT FOUND":
-        return "NOT FOUND", "GREY", "Not in the sandbox under this name. Already deleted, or renamed?"
-    if v == "AMBIGUOUS":
-        return "CHECK - name not unique", "AMBER", "Several audiences have this name. Which one (audience id)?"
-    if v == "SKIPPED":
-        return "SKIPPED", "GREY", it["why"]
-    a = it["aud"]
-    live_dest = [d for d in it["dests"] if not d.endswith("(switched off)")]
-    kids_off_list = len(it["kids"]) - it["kids_listed"]
-    if it["live_j"]:
-        return ("RISK - feeds a LIVE journey", "RED",
-                f"Feeds {len(it['live_j'])} live journey version(s): {it['live_j'][0]}"
-                + (" and others" if len(it["live_j"]) > 1 else "") + ". Deleting it breaks a running journey. Why is it on the list?")
-    if it.get("text_live"):
-        return ("RISK - named in a LIVE journey", "RED",
-                f"Named in live journey {it['text_live'][0]} (for example a condition step). "
-                f"Deleting it could break that journey. Why is it on the list?")
-    if live_dest:
-        return ("RISK - sent to a live destination", "RED",
-                f"Activated in {live_dest[0]}. Deleting it stops that feed. Is that intended?")
-    if a.get("isSystem"):
-        return "RISK - system audience", "RED", "A system audience. These are not ours to delete."
-    if it["draft_j"]:
-        return ("RISK - a draft or paused journey reads it", "RED",
-                f"Read by {it['draft_j'][0]}" + (" and others" if len(it["draft_j"]) > 1 else "")
-                + ". Is someone still building or pausing that journey?")
-    if it["text_j"]:
-        return ("RISK - named in a journey that has not ended", "RED",
-                f"Named in {it['text_j'][0]} (for example a condition step). Check that journey before deleting.")
-    if kids_off_list:
-        return ("RISK - other audiences are built on it", "RED",
-                f"{kids_off_list} audience(s) NOT on the list are built on it (e.g. "
-                f"{it['kids_off'][0]}). Adobe will refuse the delete. Delete or keep those too?")
-    if it["dests"]:
-        return ("CHECK - in a switched-off destination", "AMBER",
-                f"Mapped to {it['dests'][0]}. Adobe refuses the delete while it is mapped; unmap it first?")
-    if it["kids"]:
-        return ("WAIT - delete the audiences built on it first", "AMBER",
-                "Every audience built on it is also on the list. It can go once they have.")
-    if v == "BLOCKED":                       # --block-published
-        return f"BLOCKED - {it['why']}", "AMBER", ""
-    if it["ended_j"]:
-        return ("SAFE - only in ended journeys", "GREEN", "")
-    return "SAFE", "GREEN", ""
-
-
 def write_book(path: Path, items, facts, done, tag_name) -> Path | None:
     rows = []
     for it in items:
         a = it.get("aud") or {}
         rv, rr, question = risk(it)
-        rows.append([it["row"], it["name"], rv, rr, question, it["verdict"], it["why"],
+        rows.append([it["row"], it["name"], rv, rr, question, it["why"],
                      "yes" if it.get("tagged") else ("" if not a else "no"), done.get(a.get("id"), ""),
                      a.get("lifecycleState") or "", eval_type(a) if a else "", a.get("originName") or "",
-                     utc(a.get("creationTime")),
-                     utc(a.get("updateTime")),
+                     utc(a.get("creationTime")), utc(a.get("updateTime")),
                      len(it.get("live_j") or []), "; ".join(it.get("live_j") or []),
-                     "; ".join(it.get("draft_j") or []), "; ".join(it.get("text_j") or []),
-                     "; ".join(it.get("ended_j") or []), "; ".join(it.get("dests") or []),
-                     "; ".join(it.get("kids") or []), it.get("kids_listed", "") if it.get("kids") else "",
+                     " <- ".join(it.get("chain") or []),
+                     "; ".join(it.get("other_j") or []), "; ".join(it.get("dests") or []),
+                     "; ".join(it.get("kids") or []), len(it.get("kid_ids") or []) if it.get("kids") else "",
                      a.get("id") or "", it.get("note", "")])
     book = Book(title=f"Audience clean-up -- {facts[0][1]}",
-                subtitle=f"Each audience on the clean-up list, and whether it is safe to delete. "
-                         f"Only OK TO DELETE audiences are tagged {tag_name} or deleted. Times UTC.")
+                subtitle=f"Each audience on the clean-up list and whether it can be unpublished without "
+                         f"breaking a live journey. Only CLEAR audiences are tagged {tag_name}, unpublished "
+                         f"or deleted. Times UTC.")
     tally = Counter(r[2] for r in rows)
-    order = sorted(tally, key=lambda k: (["RED", "AMBER", "GREEN", "GREY"].index(
-        next(r[3] for r in rows if r[2] == k)), k))
+    rank = ["RED", "AMBER", "GREEN", "GREY"]
+    order = sorted(tally, key=lambda k: (rank.index(next(r[3] for r in rows if r[2] == k)), k))
     book.sheet("Summary", cols=["Risk verdict", "RAG", "Audiences"],
                rows=[[k, next(r[3] for r in rows if r[2] == k), tally[k]] for k in order],
-               widths=[48, 9, 12], facts=facts, rag_col=2)
+               widths=[52, 9, 12], facts=facts, rag_col=2)
     book.sheet("Audiences", cols=["List row", "Audience name", "Risk verdict", "RAG",
-                                  "Question for whoever made the list", "Can delete?", "Why (all reasons)",
-                                  f"Tagged {tag_name}",
-                                  "This run", "Lifecycle", "Evaluation", "Origin", "Created (UTC)",
-                                  "Last changed (UTC)", "Live journeys (count)", "Live journeys",
-                                  "Draft / paused journeys", "Named in a journey not ended (text check)",
-                                  "Ended journeys (Stopped / Finished) -- do not block",
-                                  "Destinations", "Built on by (audiences)", "...of those, on this list",
+                                  "Question for whoever made the list", "Why (all reasons)",
+                                  f"Tagged {tag_name}", "This run", "Lifecycle", "Evaluation", "Origin",
+                                  "Created (UTC)", "Last changed (UTC)", "Live journeys (count)",
+                                  "Live journeys using it",
+                                  "Feeds a live journey through (audience <- built on by ... <- journey)",
+                                  "Journeys not live (do not block)", "Destinations",
+                                  "Active audiences built on it", "...of those, on this list",
                                   "Audience id", "Note"],
-               rows=rows, widths=[8, 50, 40, 9, 60, 15, 50, 10, 26, 11, 11, 16, 17, 17, 10, 45, 45, 40,
-                                  45, 40, 40, 10, 38, 30],
-               rag_col=4, wrap_cols=(5, 7))
+               rows=rows, widths=[8, 50, 44, 9, 60, 50, 10, 26, 11, 11, 16, 17, 17, 10, 50, 60, 45, 40,
+                                  40, 10, 38, 30],
+               rag_col=4, wrap_cols=(5, 6))
     return book.save(path)
 
 
@@ -587,32 +716,40 @@ def main(argv=None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("credential", nargs="?", help="credential name in the keyring")
     ap.add_argument("--sandbox", required=True)
-    ap.add_argument("--list", required=True, type=Path, help="the clean-up list (.xlsx)")
+    ap.add_argument("--list", type=Path, help="the clean-up list (.xlsx)")
     ap.add_argument("--tag-name", default="DESTROY")
-    ap.add_argument("--tag", action="store_true", help="WRITES: tag every audience that is safe to delete")
-    ap.add_argument("--delete", action="store_true", help="WRITES: delete tagged, safe audiences (needs --limit)")
+    ap.add_argument("--tag", action="store_true", help="WRITES: tag every CLEAR audience")
+    ap.add_argument("--unpublish", action="store_true", help="WRITES: make tagged CLEAR audiences inactive")
+    ap.add_argument("--republish", action="store_true", help="WRITES: undo --unpublish from its record file")
+    ap.add_argument("--delete", action="store_true", help="WRITES: delete tagged CLEAR audiences (needs --limit)")
     ap.add_argument("--limit", type=int, default=0, help="at most this many writes this run")
     ap.add_argument("--block-published", action="store_true", help="also block published audiences")
     ap.add_argument("--out", type=Path, help="folder for the workbook (default: beside the list)")
     a = ap.parse_args(argv)
-    if a.tag and a.delete:
-        ap.error("--tag and --delete are separate runs")
+    if sum((a.tag, a.unpublish, a.republish, a.delete)) > 1:
+        ap.error("--tag, --unpublish, --republish and --delete are separate runs")
     if a.delete and a.limit < 1:
         ap.error("--delete needs --limit=N")
-    if not a.list.exists():
-        ap.error(f"no such file: {a.list}")
+    if not a.republish and (not a.list or not a.list.exists()):
+        ap.error(f"--list is needed and must exist: {a.list}")
 
     service = credential_loader.resolve_service(a.credential)
     conf = credential_loader.load_creds(service)
     # 'Acme UK Prod' from config.json's client list; the credential name says nothing about the data.
     client = output_paths.sandbox_title(conf["org_id"], a.sandbox)
-    mode = "DELETE" if a.delete else ("TAG" if a.tag else "read-only check")
+    record = STATE_DIR / f"audience_cleanup_unpublished_{a.sandbox}.jsonl"
+    api = Api(conf, a.sandbox)
+    if a.republish:
+        log.info(f"{SCRIPT_NAME} v{SCRIPT_VERSION} -- REPUBLISH (undo) -- sandbox {a.sandbox} -- from {record}")
+        out = republish(api, record, a.limit)
+        log.info(f"  {len(out)} audience(s) handled")
+        return 0
+
+    mode = "DELETE" if a.delete else "UNPUBLISH" if a.unpublish else "TAG" if a.tag else "read-only check"
     log.info(f"{SCRIPT_NAME} v{SCRIPT_VERSION} -- {mode} -- sandbox {a.sandbox} -- credential {service}")
     log.info("  about 1,500 reads (audiences, tags, every journey version, destination dataflows): a few minutes")
-
     items = read_list(a.list, a.sandbox)
     log.info(f"  list: {len(items)} row(s), {sum(not i.get('skip') for i in items)} to check")
-    api = Api(conf, a.sandbox)
     auds, complete = read_audiences(api)
     log.info(f"  {len(auds)} audience(s) in {a.sandbox}{'' if complete else ' -- INCOMPLETE'}")
     tags = read_tags(api)
@@ -623,12 +760,13 @@ def main(argv=None) -> int:
 
     problems = ([] if complete else ["audience list incomplete"]) + lineage_errors
     done: dict[str, str] = {}
-    ok = [it for it in items if it["verdict"] == "OK TO DELETE"]
-    if (a.tag or a.delete) and problems:
+    clear = [it for it in items if it["verdict"] == "CLEAR"]
+    writing = a.tag or a.unpublish or a.delete
+    if writing and problems:
         log.error("  REFUSING TO WRITE -- could not read everything: " + "; ".join(problems))
         mode += " (refused)"
     elif a.tag:
-        todo = [it for it in ok if not it.get("tagged")][: a.limit or None]
+        todo = [it for it in clear if not it.get("tagged")][: a.limit or None]
         log.info(f"  WILL ADD tag {a.tag_name!r} to {len(todo)} audience(s) (existing tags kept):")
         for it in todo:
             log.info(f"    {it['aud']['id']}  {it['name']}")
@@ -637,38 +775,43 @@ def main(argv=None) -> int:
             done[it["aud"]["id"]] = r = tag_one(api, it, tag_id)
             it["tagged"] = it.get("tagged") or r.startswith(("TAGGED", "ALREADY"))
             log.info(f"  [{n}/{len(todo)}] {r}: {it['name']}")
+    elif (a.unpublish or a.delete) and not tag:
+        log.error(f"  no tag {a.tag_name!r} in the org -- nothing has been tagged, so nothing is changed")
+    elif a.unpublish:
+        todo = [it for it in clear if it.get("tagged") and (it["aud"].get("lifecycleState") or "") != "inactive"]
+        log.info(f"  WILL UNPUBLISH (make inactive) up to {a.limit or len(todo)} of {len(todo)} audience(s), "
+                 f"tagged {a.tag_name} and CLEAR on this run's checks. Previous states go to {record}; "
+                 f"--republish puts them back.")
+        done = unpublish_in_order(api, todo, tag["id"], record, a.limit)
     elif a.delete:
-        if not tag:
-            log.error(f"  no tag {a.tag_name!r} in the org -- nothing has been tagged, so nothing is deleted")
-        else:
-            todo = [it for it in ok if it.get("tagged")][: a.limit]
-            backup = STATE_DIR / f"audience_cleanup_deleted_{a.sandbox}.jsonl"
-            log.info(f"  WILL DELETE {len(todo)} audience(s) (tagged {a.tag_name}, safe on this run's checks); "
-                     f"definitions backed up to {backup}:")
-            for it in todo:
-                log.info(f"    {it['aud']['id']}  {it['name']}")
-            for n, it in enumerate(todo, 1):
-                done[it["aud"]["id"]] = r = delete_one(api, it, tag["id"], backup)
-                log.info(f"  [{n}/{len(todo)}] {r}: {it['name']}")
+        todo = [it for it in clear if it.get("tagged") and not it["kids"]][: a.limit]
+        backup = STATE_DIR / f"audience_cleanup_deleted_{a.sandbox}.jsonl"
+        log.info(f"  WILL DELETE {len(todo)} audience(s) (tagged {a.tag_name}, CLEAR, nothing built on them); "
+                 f"definitions backed up to {backup}:")
+        for it in todo:
+            log.info(f"    {it['aud']['id']}  {it['name']}")
+        for n, it in enumerate(todo, 1):
+            done[it["aud"]["id"]] = r = delete_one(api, it, tag["id"], backup)
+            log.info(f"  [{n}/{len(todo)}] {r}: {it['name']}")
 
-    tally = Counter(it["verdict"] for it in items)
     facts = [("Sandbox", f"{client} ({a.sandbox})"), ("List", a.list.name), ("Run", mode),
              ("When (UTC)", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")),
              ("Audiences in sandbox", len(auds)),
              ("Journey versions checked", f"{len(journeys)} ({sum(j['live'] for j in journeys)} live)"),
-             ("On the list AND feeding a live journey", sum(1 for it in items if it.get("live_j") or it.get("text_live"))),
-             ("On the list AND named in a journey not ended (text check)", sum(1 for it in items if it.get("text_j"))),
+             ("On the list AND used by a live journey", sum(1 for it in items if it.get("live_j"))),
+             ("On the list AND feeding a live journey through another audience",
+              sum(1 for it in items if it.get("chain"))),
              ("Tagged " + a.tag_name, sum(1 for it in items if it.get("tagged"))),
              ("Written this run", ", ".join(f"{k} {v}" for k, v in Counter(
                  v.split(":")[0].split(" --")[0] for v in done.values()).items()) or "nothing"),
              ("Could not read", "; ".join(problems) or "nothing -- full read"),
              ("Tool", f"{SCRIPT_NAME} v{SCRIPT_VERSION} ({SCRIPT_AUTHOR})")]
     out_dir = a.out or a.list.parent
-    path = write_book(out_dir / f"{stable_name(f'Audience clean-up - {client}')}.xlsx",
-                      items, facts, done, a.tag_name)
-    log.info("  " + ", ".join(f"{k} {v}" for k, v in tally.most_common()))
+    path = write_book(out_dir / f"{stable_name(f'Audience clean-up - {client}')}.xlsx", items, facts, done,
+                      a.tag_name)
+    log.info("  " + ", ".join(f"{k} {v}" for k, v in Counter(risk(it)[0] for it in items).most_common()))
     log.info(f"  workbook: {path}")
-    return 1 if problems and (a.tag or a.delete) else 0
+    return 1 if problems and writing else 0
 
 
 if __name__ == "__main__":
