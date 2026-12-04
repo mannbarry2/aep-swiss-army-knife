@@ -6,7 +6,8 @@ Read-only expiry report for Data Distiller audiences. Lists every external
 audience that originates from Data Distiller and reports how long each has left
 before its data-expiry date, so you can spot the ones about to lapse.
 
-READ-ONLY: this tool only ever issues GET requests. It never creates, renames,
+READ-ONLY: this tool only ever issues GET requests (plus, with --orphans, one
+Query Service SELECT). It never creates, renames,
 extends, deletes, or otherwise mutates anything in AEP. No PUT/POST/PATCH/DELETE
 anywhere.
 
@@ -62,6 +63,7 @@ Usage:
     python data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py --all             # every stored credential set
     python data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py acme --keep-alive-only  # only keep-alive tag
     python data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py acme --yes        # skip the confirm prompt
+    python data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py acme --sandbox prod --orphans  # + expired orphans
 
     python data_dictionary_explorer_and_audience_tools/data_distiller_audience_expiry_countdown.py aep-prod --sandbox roi-prod --yes --client=<client>
 
@@ -71,6 +73,16 @@ Output (to AEP_OUTPUT_DIR, else the repo's gitignored output/ folder):
         with conditional formatting: daysRemaining <=7 red, <=14 amber.
         <client> is --client=, else the credential's client name, else its
         service name.
+
+--orphans (v1.3.0) adds the expired audiences left behind. A Data Distiller
+audience expires 30 days after it was created or last had data written; its
+members go but it stays published with 0 profiles and keeps its dataset. It is
+an ORPHAN when it is Data Distiller, created over 30 days ago, and has no live
+members (0 in its own count AND none in the profile snapshot, read with one
+Query Service SELECT). It is REVIEW instead when an enabled scheduled query
+still names it. Adds sheets: Orphan summary, Orphans, Review, and alive ones
+with 7 days or fewer left (30 minus days since they last qualified). Report
+only: nothing is deleted. Needs psycopg2 and Query Service read access.
 
 Secrets prefer the keyring vault (nothing on disk). Any creds/<service>.json
 fallback files are gitignored -- never commit them; they hold the client_secret.
@@ -194,8 +206,8 @@ def apply_config(conf: dict, service: str) -> None:
 
 # Script identity (shown in the startup banner).
 SCRIPT_NAME    = "data_distiller_audience_expiry_countdown"
-SCRIPT_VERSION = "1.2.0"
-SCRIPT_DATE    = "2026-10-23"
+SCRIPT_VERSION = "1.3.0"
+SCRIPT_DATE    = "2026-12-04"
 SCRIPT_AUTHOR  = "Barry Mann (barrymann.com)"
 
 # The Real-Time Customer Profile audiences API (`/core/ups/audiences`) lists
@@ -689,6 +701,8 @@ def _parse_dt(val) -> datetime | None:
     Naive values are assumed to be UTC."""
     if val in (None, "", 0, "0"):
         return None
+    if isinstance(val, datetime):
+        return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
     if isinstance(val, (int, float)):
         secs = val / 1000 if val > 1e12 else val
         try:
@@ -886,6 +900,288 @@ def fetch_all_audiences(sandboxes: list[str]) -> list[dict]:
         summary += f"; no access in: {', '.join(_NO_ACCESS_SANDBOXES)}"
     logger.info(summary + ".")
     return all_auds
+
+
+# ----------------------------------------------------------------------------
+# Orphans (--orphans): expired Data Distiller audiences left behind
+# ----------------------------------------------------------------------------
+# A Data Distiller audience expires 30 days after it was created or last had
+# data written to it. On expiry its members go, but the audience stays
+# published with 0 profiles and its dataset stays on the data lake (deleting the
+# audience in Audience Portal removes both). Such an audience is an ORPHAN when:
+#   1. its origin is Data Distiller,
+#   2. it was created more than 30 days ago, and
+#   3. it has no live members -- 0 in the audience's own count AND none in the
+#      profile snapshot (segmentMembership.DDA, status <> 'exited').
+# Its "last updated" time is NOT used: it does not move when data is refreshed.
+# A would-be orphan that an ENABLED scheduled query still writes to is REVIEW,
+# not orphan. Read-only: Catalog/UPS/QS GETs and one SELECT over the snapshot.
+ORPHAN_AGE_DAYS = 30
+SOON_DAYS = 7
+QS_BASE = "https://platform.adobe.io/data/foundation/query"
+MERGE_POLICIES_URL = "https://platform.adobe.io/data/core/ups/config/mergePolicies"
+DATASETS_URL = "https://platform.adobe.io/data/foundation/catalog/dataSets"
+PROFILE_UNION_SUFFIX = "profile__union"
+
+
+def _get_json(url: str, sandbox: str, params: dict | None = None):
+    """GET -> parsed JSON, or None (with a warning) on any non-2xx."""
+    status, text = http_request("GET", url, auth_headers(sandbox=sandbox), params=params)
+    if not 200 <= status < 300:
+        logger.warning(f"  GET {url.split('adobe.io')[-1]}: HTTP {status} {text[:160]}")
+        return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def _pqs_table(ds: dict) -> str:
+    """A dataset's Query Service table name (tags['adobe/pqs/table'], a list or a string)."""
+    v = (ds.get("tags") or {}).get("adobe/pqs/table")
+    return (v[0] if isinstance(v, list) and v else v) or ""
+
+
+def pick_snapshot_table(datasets: dict, default_mp_id: str = "") -> str:
+    """The Query Service table of the profile snapshot export, from a Catalog
+    dataSets map: a profile__union dataset tagged ups_snapshot_type:* for one
+    merge policy (not 'all'). Prefers the default merge policy's, then a
+    'Profile-Snapshot-Export' one. '' when none."""
+    found = []
+    for ds in (datasets or {}).values():
+        if not isinstance(ds, dict) or not str((ds.get("schemaRef") or {}).get("id", "")).endswith(PROFILE_UNION_SUFFIX):
+            continue
+        up = (ds.get("tags") or {}).get("unifiedProfile") or []
+        up = [str(x) for x in (up if isinstance(up, list) else [up])]
+        if not any(t.startswith("ups_snapshot_type:") for t in up) or "mergePolicyId:all" in up:
+            continue
+        mp = next((t.split(":", 1)[1] for t in up if t.startswith("mergePolicyId:")), "")
+        if not mp or not _pqs_table(ds):
+            continue
+        found.append((mp != default_mp_id, "snapshot-export" not in str(ds.get("name", "")).lower(), _pqs_table(ds)))
+    return sorted(found)[0][2] if found else ""
+
+
+def find_snapshot_table(sandbox: str) -> str:
+    """Look the snapshot table up in Catalog (read-only)."""
+    mps = _get_json(MERGE_POLICIES_URL, sandbox, {"limit": 100}) or {}
+    default_mp = next((m.get("id", "") for m in (mps.get("children") or mps.get("mergePolicies") or [])
+                       if m.get("default")), "")
+    datasets: dict = {}
+    start = 0
+    while True:
+        page = _get_json(DATASETS_URL, sandbox, {"limit": 100, "start": start,
+                                                 "properties": "name,schemaRef,tags"})
+        if not isinstance(page, dict) or not page:
+            break
+        datasets.update(page)
+        if len(page) < 100:
+            break
+        start += 100
+    return pick_snapshot_table(datasets, default_mp)
+
+
+def members_sql(table: str) -> str:
+    """Live members per Data Distiller audience, and when each last qualified.
+    House rules for Query Service: no LIMIT, no LATERAL VIEW, explode un-aliased
+    in a subquery."""
+    if not re.fullmatch(r"[A-Za-z0-9_]+", table or ""):
+        raise ValueError(f"not a table name: {table!r}")
+    return ("SELECT key AS audience_id, COUNT(*) AS members, "
+            "MAX(value.lastQualificationTime) AS last_qualified "
+            f"FROM (SELECT explode(segmentMembership['DDA']) FROM {table}) "
+            "WHERE value.status <> 'exited' GROUP BY key")
+
+
+def read_live_members(sandbox: str, table: str) -> dict | None:
+    """{audience id: (live members, last qualified)} from the snapshot via the
+    Query Service Postgres interface, or None when it cannot be read."""
+    try:
+        import psycopg2
+    except ImportError:
+        logger.warning("  psycopg2 not installed -- snapshot not read (pip install psycopg2-binary).")
+        return None
+    cp = _get_json(f"{QS_BASE}/connection_parameters", sandbox)
+    if not cp:
+        return None
+    try:
+        con = psycopg2.connect(host=cp["host"], port=cp["port"], dbname=cp["dbName"], user=cp["username"],
+                               password=get_token(), sslmode="require", connect_timeout=30)
+        try:
+            cur = con.cursor()
+            cur.execute(members_sql(table))
+            rows = cur.fetchall()
+        finally:
+            con.close()
+    except Exception as e:      # any QS/driver failure: report it, fall back to the API counts
+        logger.warning(f"  snapshot query failed: {type(e).__name__}: {str(e)[:200]}")
+        return None
+    return {str(aid): (int(n or 0), _parse_dt(lq)) for aid, n, lq in rows}
+
+
+def read_active_schedule_sql(sandbox: str) -> list[tuple[str, str]] | None:
+    """(schedule id, SQL) for every ENABLED scheduled query; the SQL is inline
+    or in the schedule's template. None when schedules cannot be read."""
+    out: list[tuple[str, str]] = []
+    templates: dict[str, str] = {}
+    url, params = f"{QS_BASE}/schedules", {"limit": 100}
+    while url:
+        body = _get_json(url, sandbox, params)
+        if body is None:
+            return None
+        for s in body.get("schedules") or []:
+            if str(s.get("state") or "").upper() != "ENABLED":
+                continue
+            q = s.get("query") or {}
+            sql = q.get("sql") or ""
+            tid = q.get("templateId") or ""
+            if not sql and tid:
+                if tid not in templates:
+                    tpl = _get_json(f"{QS_BASE}/query-templates/{tid}", sandbox) or {}
+                    templates[tid] = tpl.get("sql") or ""
+                sql = templates[tid]
+            out.append((s.get("id") or "", sql))
+        nxt = ((body.get("_links") or {}).get("next") or {}).get("href") or ""
+        url, params = (nxt if nxt.startswith("http") else f"{QS_BASE}{nxt}" if nxt else ""), None
+    return out
+
+
+def _mentions(sql: str, name: str, aid: str) -> bool:
+    """True when the SQL names the audience (whole word) or its id."""
+    if not sql:
+        return False
+    if aid and aid.lower() in sql.lower():
+        return True
+    return bool(name) and re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", sql, re.I) is not None
+
+
+def classify_orphans(dd_auds: list[dict], live: dict | None, schedules: list[tuple[str, str]] | None,
+                     today: date | None = None) -> list[dict]:
+    """One row per Data Distiller audience with status ORPHAN / REVIEW / ALIVE.
+    `live` is read_live_members()'s map (None = snapshot not read: the
+    audience's own count decides alone); `schedules` is the enabled-schedule
+    SQL (None = not read: nothing can be REVIEW, which the summary says)."""
+    today = today or datetime.now(timezone.utc).date()
+    rows = []
+    for a in dd_auds:
+        aid = str(_first(a, ("id", "audienceId"), default=""))
+        name = _first(a, ("name",), default="(unnamed)")
+        created = _parse_dt(_first(a, ("creationTime", "createEpoch")))
+        updated = _parse_dt(_first(a, ("updateTime", "updateEpoch")))
+        api_count = _profile_count(a)
+        snap_n, last_q = (live or {}).get(aid, (0, None))
+        last_q = _parse_dt(last_q)
+        members = max(int(api_count or 0), snap_n)
+        age = (today - created.date()).days if created else None
+        writers = [sid for sid, sql in (schedules or []) if _mentions(sql, name, aid)]
+        if members == 0 and age is not None and age > ORPHAN_AGE_DAYS:
+            status = "REVIEW" if writers else "ORPHAN"
+        else:
+            status = "ALIVE"
+        anchor = max([d for d in (last_q, created) if d], default=None)
+        days_left = ORPHAN_AGE_DAYS - (today - anchor.date()).days if anchor else None
+        rows.append({
+            "status": status, "name": name, "id": aid,
+            "created": _fmt_dt(created), "createdBy": _first(a, ("createdBy",), default=""),
+            "lastUpdated": _fmt_dt(updated), "datasetId": _first(a, ("datasetId",), default=""),
+            "daysSinceCreation": age, "members": members, "apiCount": api_count,
+            "snapshotMembers": snap_n if live is not None else None,
+            "lastQualified": _fmt_dt(last_q), "daysLeft": days_left if status == "ALIVE" else None,
+            "scheduledQueries": len(writers), "sandbox": a.get("_sandbox", ""),
+        })
+    return rows
+
+
+def print_orphan_summary(rows: list[dict], live_read: bool, schedules_read: bool) -> None:
+    n = {s: sum(1 for r in rows if r["status"] == s) for s in ("ALIVE", "ORPHAN", "REVIEW")}
+    soon = sum(1 for r in rows if r["status"] == "ALIVE" and r["daysLeft"] is not None and r["daysLeft"] <= SOON_DAYS)
+    print()
+    print(f"  Data Distiller audiences            : {len(rows)}")
+    print(f"    alive                             : {n['ALIVE']}  ({soon} with {SOON_DAYS} days or fewer left)")
+    print(f"    {ANSI['red']}orphan (expired, safe to delete){ANSI['reset']}  : {n['ORPHAN']}")
+    print(f"    review (a scheduled query writes) : {n['REVIEW']}")
+    if not live_read:
+        print("  (snapshot not read: live members are the audiences' own counts only)")
+    if not schedules_read:
+        print("  (scheduled queries not read: nothing could be flagged REVIEW)")
+
+
+_ORPHAN_COLUMNS = [
+    ("name", "Name", 46), ("id", "Audience ID", 38), ("created", "Created", 12),
+    ("createdBy", "Created by", 40), ("lastUpdated", "Last updated", 13),
+    ("datasetId", "Dataset ID", 27), ("daysSinceCreation", "Days since creation", 12),
+]
+_SOON_COLUMNS = [
+    ("name", "Name", 46), ("id", "Audience ID", 38), ("members", "Live members", 13),
+    ("lastQualified", "Last qualified", 14), ("created", "Created", 12), ("daysLeft", "Days left", 10),
+]
+_REVIEW_COLUMNS = _ORPHAN_COLUMNS + [("scheduledQueries", "Enabled scheduled queries naming it", 18)]
+
+
+def write_orphan_sheets(path: Path, rows: list[dict], live_read: bool, schedules_read: bool) -> None:
+    """Add the orphan sheets to the countdown workbook: counts, the orphans,
+    the review ones, and the alive ones with SOON_DAYS or fewer left."""
+    from openpyxl import load_workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    wb = load_workbook(path)
+    head_font, head_fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor=_XLSX_HEADER_BG)
+
+    def sheet(title, cols, items, sort_key):
+        ws = wb.create_sheet(title)
+        for c, (_k, h, w) in enumerate(cols, 1):
+            cell = ws.cell(1, c, h)
+            cell.font, cell.fill = head_font, head_fill
+            ws.column_dimensions[get_column_letter(c)].width = w
+        for r, row in enumerate(sorted(items, key=sort_key), 2):
+            for c, (k, _h, _w) in enumerate(cols, 1):
+                ws.cell(r, c, row.get(k))
+        ws.freeze_panes = "A2"
+
+    n = {s: sum(1 for r in rows if r["status"] == s) for s in ("ALIVE", "ORPHAN", "REVIEW")}
+    soon = [r for r in rows if r["status"] == "ALIVE" and r["daysLeft"] is not None and r["daysLeft"] <= SOON_DAYS]
+    ws = wb.create_sheet("Orphan summary", 0)
+    lines = [("Data Distiller audiences", len(rows)), ("Alive", n["ALIVE"]),
+             ("Orphan: expired, no live members, created over 30 days ago", n["ORPHAN"]),
+             ("Review: no live members, but an enabled scheduled query still writes to it", n["REVIEW"]),
+             (f"Alive with {SOON_DAYS} days or fewer left", len(soon)), ("", ""),
+             ("Report only: nothing was changed or deleted.", ""),
+             ("Live members", "the audience's own count and the profile snapshot" if live_read
+              else "the audience's own count only (snapshot not read)"),
+             ("Scheduled queries", "checked" if schedules_read else "NOT checked: nothing could be marked Review")]
+    ws.cell(1, 1, "Data Distiller orphans").font = Font(bold=True, size=14)
+    for i, (k, v) in enumerate(lines, 3):
+        ws.cell(i, 1, k)
+        ws.cell(i, 2, v)
+    ws.column_dimensions["A"].width, ws.column_dimensions["B"].width = 72, 50
+    sheet("Orphans", _ORPHAN_COLUMNS, [r for r in rows if r["status"] == "ORPHAN"],
+          lambda r: -(r["daysSinceCreation"] or 0))
+    sheet("Review", _REVIEW_COLUMNS, [r for r in rows if r["status"] == "REVIEW"], lambda r: r["name"])
+    sheet(f"{SOON_DAYS} days or fewer left", _SOON_COLUMNS, soon, lambda r: r["daysLeft"])
+    wb.active = 0
+    wb.save(path)
+
+
+def run_orphans(dd_auds: list[dict], sandboxes: list[str], flags: dict) -> tuple[list[dict], bool, bool]:
+    """Read the snapshot and the schedules for each sandbox, then classify."""
+    rows, live_ok, sched_ok = [], True, True
+    for sb in sandboxes:
+        mine = [a for a in dd_auds if a.get("_sandbox") == sb]
+        if not mine:
+            continue
+        table = flags.get("snapshot_table") or find_snapshot_table(sb)
+        live = None
+        if table:
+            logger.info(f"Sandbox '{sb}': live members from the profile snapshot ({table})...")
+            live = read_live_members(sb, table)
+        else:
+            logger.warning(f"Sandbox '{sb}': no profile snapshot table found (--snapshot-table= to name one).")
+        logger.info(f"Sandbox '{sb}': reading enabled scheduled queries...")
+        sched = read_active_schedule_sql(sb)
+        live_ok &= live is not None
+        sched_ok &= sched is not None
+        rows += classify_orphans(mine, live, sched)
+    return rows, live_ok, sched_ok
 
 
 # ----------------------------------------------------------------------------
@@ -1092,6 +1388,12 @@ def run_for_cred(service: str, flags: dict) -> None:
     # 6. Console summary (always).
     print_console_summary(rows)
 
+    # 6b. --orphans: expired Data Distiller audiences left behind (report only).
+    orphan = None
+    if flags.get("orphans") and dd:
+        orphan = run_orphans(dd, sandboxes, flags)
+        print_orphan_summary(*orphan)
+
     if not rows:
         logger.info("No matching Data Distiller audiences -- nothing to export.")
         return
@@ -1099,6 +1401,8 @@ def run_for_cred(service: str, flags: dict) -> None:
     # 7. Write the XLSX (conditional formatting).
     xlsx_path = write_xlsx(rows, flags.get("client") or credential_loader.client_label(_CFG, service))
     if xlsx_path:
+        if orphan:
+            write_orphan_sheets(xlsx_path, *orphan)
         logger.info(f"XLSX: {xlsx_path} ({len(rows)} audience(s))")
     else:
         logger.error("openpyxl not installed -- nothing written "
@@ -1113,9 +1417,12 @@ def parse_args(argv: list[str]) -> tuple[dict, list[str]]:
         --keep-alive-only  keep only audiences carrying the keep-alive tag
         --yes / -y         skip the "query tenant?" confirmation (default is no)
         --client=NAME      the client name in the workbook's file name
+        --orphans          also flag expired (orphan) audiences -- report only
+        --snapshot-table=T the profile snapshot's Query Service table (else found in Catalog)
     """
     flags: dict = {"all": False, "sandboxes": [], "yes": False,
-                   "keep_alive_only": False, "client": ""}
+                   "keep_alive_only": False, "client": "", "orphans": False,
+                   "snapshot_table": ""}
     names: list[str] = []
     i = 0
     while i < len(argv):
@@ -1134,6 +1441,10 @@ def parse_args(argv: list[str]) -> tuple[dict, list[str]]:
             flags["sandboxes"].append(a.split("=", 1)[1])
         elif a.startswith("--client="):
             flags["client"] = a.split("=", 1)[1]
+        elif a == "--orphans":
+            flags["orphans"] = True
+        elif a.startswith("--snapshot-table="):
+            flags["snapshot_table"] = a.split("=", 1)[1]
         elif a in ("-h", "--help"):
             print(__doc__)
             sys.exit(0)

@@ -214,6 +214,43 @@ expiry actually matters.
 
 ---
 
+## Orphans: expired audiences left behind (`--orphans`, v1.3.0)
+
+When a Data Distiller audience expires (30 days after it was created or last
+had data written to it), its members are removed but the audience stays
+**Published with 0 profiles**, and its dataset stays on the data lake.
+Deleting the audience in Audience Portal removes both. `--orphans` finds them.
+**It is a report only: nothing is deleted.**
+
+An audience is an **orphan** when all three are true:
+
+1. its origin is Data Distiller;
+2. it was created more than 30 days ago;
+3. it has no live members: 0 in its own count **and** none in the profile
+   snapshot (`segmentMembership['DDA']`, status not `exited`).
+
+Its "last updated" time is not used, because it does not move when the data is
+refreshed. An audience that would be an orphan but that an **enabled scheduled
+query** still names (by audience name or ID, in the query or its template) is
+marked **Review** instead.
+
+The run reads the profile snapshot with one Query Service `SELECT` (about 20
+seconds). The table is found in Catalog: the profile snapshot export dataset
+for one merge policy. Name it yourself with `--snapshot-table=<table>`. If the
+snapshot can't be read, the audience's own count decides, and the summary says
+so. This needs `psycopg2` and Query Service read access.
+
+The workbook gains these sheets:
+
+| Sheet | What is on it |
+| --- | --- |
+| Orphan summary | Counts: total, alive, orphan, review, and alive with 7 days or fewer left |
+| Orphans | Name, audience ID, created, created by, last updated, dataset ID, days since creation |
+| Review | The same, plus how many enabled scheduled queries name it |
+| 7 days or fewer left | Alive audiences with 30 days minus the days since they last qualified (or were created) at 7 or fewer |
+
+---
+
 ## Command reference
 
 | Argument | Meaning |
@@ -223,6 +260,8 @@ expiry actually matters.
 | `--sandbox=<name>` / `-s <name>` | Scan only this sandbox (repeatable); skips the sandbox menu |
 | `--keep-alive-only` | Keep only audiences carrying the `KEEP_ALIVE` tag |
 | `--yes` / `-y` | Skip the "query tenant?" confirmation (default is no) |
+| `--orphans` | Also flag expired (orphan) audiences and ones to review. Report only |
+| `--snapshot-table=<table>` | The profile snapshot's Query Service table (default: found in Catalog) |
 
 With no positional name and no `--all`, an interactive credential menu is shown
 (when run in a terminal); non-interactive runs must pass a name or `--all`.
